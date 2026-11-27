@@ -1,8 +1,11 @@
 /**
- * Packages the browser build in the MGU Store "Releases" layout: a flat
- * `.tgz` named `<id>@<version>.tgz` with its files at the archive root, the
- * way MGU Store's `tools/oap_pack.js` writes them, plus the `mgu-store.json`
- * release asset that gives the app a title and icon.
+ * Packages the browser build as a download for a GitHub release: a flat
+ * `.tgz` with its files at the archive root, the way MGU Store's
+ * `tools/oap_pack.js` writes them, plus the `mgu-store.json` metadata and
+ * icon. The archive is deliberately *not* named `<id>@<version>.tgz`: that
+ * is the Store's name for an installable OAP package, and a browser build is
+ * not one. The head-unit app is what the Store installs, from the `catalog`
+ * release that `npm run oap:build` prepares.
  *
  * The archive is deterministic (see `tools/tgz.mjs`), so the same tree always
  * produces the same bytes and the same SHA-256.
@@ -81,7 +84,11 @@ for (const rel of files) {
   entries.push({ name: rel, data: fs.readFileSync(path.join(from, rel)), mode: 0o644 });
 }
 
-const packageName = `${APP_ID}@${pkg.version}.tgz`;
+/* Not `<id>@<version>.tgz`: that name tells MGU Store the asset is an
+ * installable OAP package, and a browser build is not one (the car's App
+ * Package verifier refuses it, and the head unit has no browser engine).
+ * The head-unit app is installed from the catalog release instead. */
+const packageName = `${APP_ID}-${pkg.version}.tgz`;
 const packageBytes = tgz(entries);
 fs.writeFileSync(path.join(outDir, packageName), packageBytes);
 

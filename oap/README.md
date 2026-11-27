@@ -42,14 +42,17 @@ tools/preview.mjs            offline rasteriser for the screenshots above
 ## Installing it on a car
 
 1. In MGU Store: **Settings → Add source**, enter `cbcharlie/park-to-play` and
-   pick a channel that is not Releases — the default branch (`branch`) or a tag
-   (`v0.2.0`). That is the Store's **repo-tree** layout: it reads
-   [`mgu-repo.json`](../mgu-repo.json) at the repository root. The same dialog's
-   **Releases** option only carries the browser preview package from
-   `.github/workflows/release.yml` and is not the head-unit app.
-2. The Store lists **Park To Play** from `mgu-repo.json` (title, description,
-   `mguHmi: ["ID7"]`) with the icon `oap/tree/rhmiData/application.json` gives
-   the entry point, and installs it on request.
+   pick **Releases** — the Store reads the repository's `catalog` release,
+   which lists **Park To Play** as a source package — or the default branch
+   (`branch`) or a tag (`v0.3.1`), which is the Store's **repo-tree** layout:
+   it reads [`mgu-repo.json`](../mgu-repo.json) at the repository root. The
+   browser download on the version release is not an installable OAP package:
+   the unit's package verifier requires `oapAppSettings`, and there is no
+   browser engine in the car.
+2. The Store lists **Park To Play** — from `catalog.json` on Releases, or from
+   `mgu-repo.json` for the repo tree (title, description, `mguHmi: ["ID7"]`),
+   with the icon `oap/tree/rhmiData/application.json` gives the entry point —
+   and installs it on request.
 3. The head unit builds it: it copies `oap/tree/` into
    `/var/opt/parktoplay_console/`, takes the oap-sdk modules from a stock BMW
    app on the unit (a *donor* — no SDK is in this repository), links the modules
@@ -71,7 +74,9 @@ one BMW does not use (`parktoplay_console` is ours), and every interface in
 versions agree across `mgu-app.json`, `tree/package.json` and
 `tree/rhmiData/application.json`; every module exists; every `require` is a
 local file, a listed SDK name or a Node builtin — and then writes
-`dist/store/parktoplay_console@<version>.src.tgz` for a USB stick or a catalog.
+`dist/store/parktoplay_console@<version>.tgz` (the source package, its
+`mgu-app.json` at the archive root) and `dist/store/catalog.json`, which points
+the Store's Releases layout at that package and has the unit build it.
 
 ## How it draws
 

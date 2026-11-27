@@ -1,8 +1,16 @@
-name: Preview release
+name: Release
 
-# Pushing a tag (v0.1.0) builds the MGU Store package on GitHub's runner and
-# publishes it as a GitHub release, so the assets always come from the tagged
-# commit and no package is uploaded by hand.
+# Pushing a tag (v0.3.1) builds both packages on GitHub's runner and publishes
+# them, so the assets always come from the tagged commit and nothing is
+# uploaded by hand:
+#
+# - the `catalog` release carries the Store's catalog.json and the head-unit
+#   source package. A source added to MGU Store on Releases reads that
+#   catalog: it installs parktoplay_console, and the unit builds it against
+#   its own donor oap-sdk.
+# - the version release carries the browser build and its metadata. That
+#   archive is not named `<id>@<version>.tgz`, because that is the Store's name
+#   for an installable OAP package and a browser build is not one.
 on:
   push:
     tags: ["v*"]
@@ -25,23 +33,58 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run package
+      - run: npm run oap:build
 
-      - name: Check the package
+      - name: Check the packages
         run: |
+          VERSION="${GITHUB_REF_NAME#v}"
           ls -l dist/store
-          test -f "dist/store/parktoplay_console_web@${GITHUB_REF_NAME#v}.tgz"
+          test -f "dist/store/parktoplay_console@${VERSION}.tgz"
+          test -f dist/store/catalog.json
+          test -f "dist/store/parktoplay_console_web-${VERSION}.tgz"
           test -f dist/store/mgu-store.json
           test -f dist/store/parktoplay_console_web.png
 
-      - name: Publish the preview release
+      - name: Publish the Store catalog
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" dist/store/* \
-            --title "Park To Play ${GITHUB_REF_NAME#v} (preview)" \
-            --prerelease \
-            --notes "Park To Play ${GITHUB_REF_NAME#v}, packaged in the MGU Store release format from ${GITHUB_SHA}.
+          VERSION="${GITHUB_REF_NAME#v}"
+          gh release view catalog >/dev/null 2>&1 ||
+            gh release create catalog \
+              --title "MGU Store catalog" \
+              --notes "MGU Store's Releases source reads catalog.json from this release. It lists the head-unit app (parktoplay_console), which the unit builds from source against its own donor oap-sdk. Nothing BMW ships is in this repository." \
+              --latest=false
+          gh release upload catalog \
+            dist/store/catalog.json \
+            "dist/store/parktoplay_console@${VERSION}.tgz" \
+            dist/store/parktoplay_console.png \
+            --clobber
 
-          These assets are the browser build. Add cbcharlie/park-to-play as a source in the Store and pick Releases to see it listed.
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          gh release create "${GITHUB_REF_NAME}" \
+            "dist/store/parktoplay_console_web-${VERSION}.tgz" \
+            dist/store/mgu-store.json dist/store/parktoplay_console_web.png \
+            --title "Park To Play ${VERSION}" \
+            --notes "Park To Play ${VERSION}, from ${GITHUB_SHA}.
 
-          For the head unit, add the same repository and pick the tag or branch instead (the Store's repo-tree layout): it installs parktoplay_console ${GITHUB_REF_NAME#v} and builds it on the unit against its own donor oap-sdk. That is the app whose tile opens the Park To Play screen; these release assets are not it. See oap/README.md."
+          ## Install it on the car
+
+          1. In MGU Store: **Settings → Add source**, enter \`cbcharlie/park-to-play\`.
+          2. Pick **Releases** (or the tag **\`${GITHUB_REF_NAME}\`**, or the branch **\`main\`**). On Releases the Store reads the \`catalog\` release and lists **Park To Play ${VERSION}** as a source package; the head unit builds \`parktoplay_console\` and links it against its own donor \`oap-sdk\`.
+          3. Open the tile: the launcher appears. Push the controller — the demo cartridge (\`PARKED PROTO\`) starts. Tilt is the d-pad, press is A, tilt + press is B, a long press is START, the knob is START/SELECT.
+          4. More cartridges: copy \`.nes\` files to a USB stick under \`/media/usb0/NES\` (or set \`PARKTOPLAY_ROMS\` to a folder).
+
+          If the Store still lists a browser package from an older cached catalog, remove the source and add it again (or pick the tag/branch instead), then install \`parktoplay_console\`.
+
+          Not in this release: sound (the APU's samples are dropped — \`mgu-render\` carries a picture and no audio stream), browsing the library from the car (the controller plays the first cartridge, the rows are drawn not selectable), and any test on real hardware.
+
+          ## The browser build
+
+          The assets below are the browser application from the same commit: \`parktoplay_console_web-${VERSION}.tgz\`, \`mgu-store.json\` and its icon. They are a download for a browser host, not an installable OAP package — a car has no browser engine.
+
+          See [\`oap/README.md\`](https://github.com/cbcharlie/park-to-play/blob/main/oap/README.md) for the head-unit details and what is still unverified."

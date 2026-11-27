@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
  * Checks the OAP source package the way the head unit's linker will read it,
- * then packs `oap/` as a source package (`<id>@<version>.src.tgz`) for a USB
- * stick or a catalog. The repo-tree layout in `mgu-repo.json` needs no
- * package: the car builds from the folder.
+ * then packs `oap/` as a source package (`<id>@<version>.tgz`) for a USB stick
+ * or a catalog, and writes the `catalog.json` that points at it. The repo-tree
+ * layout in `mgu-repo.json` needs no package: the car builds from the folder.
  *
  * These are the rules `tools/oap_link.js` enforces on the head unit
  * (MGU Store `docs/PUBLISHING.md`), plus the tree files the HMI needs:
@@ -248,35 +248,79 @@ if (problems.length) {
 
 /* ---- pack ---- */
 
-const files = [];
-const walk = (dir, base) => {
+/* A source package holds mgu-app.json at its root, the modules it names, and
+ * the staged tree (without javascript/app.js: the head unit writes that).
+ * tools/oap_link.js reads mgu-app.json from the archive root, so a folder
+ * prefix here means "mgu-app.json: missing" on the unit. */
+const walk = (dir, base, out) => {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     const relPath = path.posix.join(base, entry.name);
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) walk(full, relPath);
-    else files.push(relPath);
+    if (entry.isDirectory()) walk(full, relPath, out);
+    else out.push(relPath);
   }
+  return out;
 };
-walk(oap, "");
+
+const treeFiles = walk(path.join(oap, manifest.tree), manifest.tree, [])
+  .filter((file) => file !== `${manifest.tree}/javascript/app.js` && file !== `${manifest.tree}/javascript/build.json`);
+const files = [...new Set(["mgu-app.json", ...manifest.modules, ...treeFiles])].sort();
 
 const entries = files.map((file) => ({
-  name: path.posix.join("oap", file),
+  name: file,
   data: fs.readFileSync(path.join(oap, file)),
   mode: 0o644
 }));
 
-/* A source package is the app's folder with its mgu-app.json, packed as is. */
 const outDir = path.join(root, "dist", "store");
 fs.mkdirSync(outDir, { recursive: true });
-const name = `${manifest.id}@${manifest.version}.src.tgz`;
+const name = `${manifest.id}@${manifest.version}.tgz`;
 const bytes = tgz(entries);
 fs.writeFileSync(path.join(outDir, name), bytes);
 
 const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
+
+/* The catalog the Store's Releases layout reads. The artifact has to be named
+ * <id>@<x.y.z>.tgz, and its url is the asset in the catalog release. */
+const kit = readJson(path.join(oap, "kit", "app.json")) || {};
+const repo = process.env.GITHUB_REPOSITORY || "cbcharlie/park-to-play";
+const catalogTag = process.env.PTP_CATALOG_TAG || "catalog";
+const iconName = `${manifest.id}.png`;
+const icon = path.join(oap, "tree", "rhmiData", "variantGroups", "Common", "images", iconName);
+if (fs.existsSync(icon)) fs.copyFileSync(icon, path.join(outDir, iconName));
+
+const catalog = {
+  schema: 2,
+  components: [
+    {
+      id: manifest.id,
+      kind: "app",
+      title: kit.title || manifest.id,
+      description: treePkg.description || kit.description || "",
+      author: treePkg.author || "",
+      version: manifest.version,
+      artifact: {
+        name,
+        size: bytes.length,
+        sha256,
+        url:
+          process.env.PTP_ARTIFACT_URL ||
+          `https://github.com/${repo}/releases/download/${catalogTag}/${name}`
+      },
+      build: "unit",
+      uninstallable: true,
+      mguHmi: treePkg.mguHmi
+    }
+  ]
+};
+if (fs.existsSync(icon)) catalog.components[0].icon = iconName;
+fs.writeFileSync(path.join(outDir, "catalog.json"), `${JSON.stringify(catalog, null, 2)}\n`);
+
 console.log(
   [
-    `oap source package ok: ${manifest.id}@${manifest.version} (${manifest.modules.length} modules, ${files.length + 1} files)`,
+    `oap source package ok: ${manifest.id}@${manifest.version} (${manifest.modules.length} modules, ${files.length} files)`,
     `wrote dist/store/${name} — ${(bytes.length / 1024).toFixed(0)} KB, sha256 ${sha256}`,
-    "the head unit builds it from mgu-repo.json; this archive is for a USB stick or a catalog"
+    `wrote dist/store/catalog.json — the Releases layout builds ${manifest.id}@${manifest.version} on the unit`,
+    "the head unit also builds it from mgu-repo.json; this archive is for a USB stick or a catalog"
   ].join("\n")
 );
