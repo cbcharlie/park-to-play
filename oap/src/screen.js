@@ -150,7 +150,7 @@ function draw(ops, state) {
   drawLabel(
     ops,
     atlas,
-    parked ? 'PARKED · GAMEPLAY ENABLED' : 'SHIFT TO P TO PLAY',
+    parked ? 'PARKED · PUSH THE CONTROLLER TO PLAY' : 'SHIFT TO P TO PLAY',
     heroX + 28,
     buttonY + 66,
     parked ? c.park : c.warn
@@ -198,4 +198,50 @@ function draw(ops, state) {
   return ops;
 }
 
-module.exports = { draw, drawText, drawTextCentred, drawLabel, drawPill, ATLAS_ID };
+/*
+ * The game: the NES picture in the middle of the screen, integer-scaled so a
+ * 256x240 frame has square pixels and no blur, with the title and the pad's
+ * held buttons around it. `state` carries `imageId`, the pixmap the app has
+ * uploaded, and the buttons it is holding.
+ */
+function drawGame(ops, state) {
+  const c = theme.colour;
+  const width = state.width || theme.SCREEN.width;
+  const height = state.height || theme.SCREEN.height;
+  const atlas = state.atlas;
+  const scale = Math.max(1, Math.floor(Math.min((width - 64) / 256, (height - theme.TOP_BAR - theme.FOOTER - 24) / 240)));
+  const w = 256 * scale;
+  const h = 240 * scale;
+  const x = Math.round((width - w) / 2);
+  const y = theme.TOP_BAR + Math.round((height - theme.TOP_BAR - theme.FOOTER - h) / 2);
+
+  ops.clear(c.bg);
+  ops.rrect(x - 10, y - 10, w + 20, h + 20, 14, c.panel);
+  ops.image(x, y, w, h, 0, state.imageId || 1);
+
+  ops.rect(0, 0, width, theme.TOP_BAR, c.panel);
+  ops.rect(0, theme.TOP_BAR - 1, width, 1, c.line);
+  ops.rrect(theme.PAD, 16, 24, 24, 8, c.accent);
+  drawText(ops, atlas, 'P', theme.PAD + 6, 20, 2, c.white);
+  drawText(ops, atlas, String(state.title || 'CARTRIDGE'), theme.PAD + 40, 20, 2, c.text);
+  drawPill(ops, atlas, `${Math.round(state.fps || 0)} FPS`, width - theme.PAD, 15, 1, c.panelSoft, c.textDim);
+
+  const footerY = height - theme.FOOTER;
+  ops.rect(0, footerY, width, theme.FOOTER, c.panel);
+  ops.rect(0, footerY, width, 1, c.line);
+  drawLabel(ops, atlas, 'TILT: D-PAD · PUSH: A · TILT+PUSH: B · HOLD: START · KNOB: SELECT', theme.PAD, footerY + 16, c.textDim);
+  drawPill(
+    ops,
+    atlas,
+    state.buttons && state.buttons.length ? state.buttons.join(' ') : 'READY',
+    width - theme.PAD,
+    footerY + 8,
+    1,
+    c.panelSoft,
+    c.textDim
+  );
+
+  return ops;
+}
+
+module.exports = { draw, drawGame, drawText, drawTextCentred, drawLabel, drawPill, ATLAS_ID };

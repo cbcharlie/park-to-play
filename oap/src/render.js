@@ -24,6 +24,7 @@ const TYPE = {
   X_GRAB: 0x4d520002,
   X_PIXMAP: 0x4d520003,
   X_PIXELS: 0x4d520004,
+  X_PALETTE: 0x4d520005,
   READY: 101,
   TICK: 102,
   ERROR: 103,
@@ -347,6 +348,14 @@ class Renderer extends EventEmitter {
     body.writeUInt32LE(format || PIXMAP_RGBA_OPAQUE, 12);
     body.writeUInt32LE(filter || 0, 16);
     this._send(TYPE.X_PIXMAP, body);
+    return this;
+  }
+
+  /** An INDEX8 pixmap's colours: 768 bytes, R, G, B per index. */
+  palette(id, rgb) {
+    const body = Buffer.alloc(4);
+    body.writeUInt32LE(id >>> 0, 0);
+    this._send(TYPE.X_PALETTE, Buffer.concat([body, rgb.subarray(0, 768)]));
     return this;
   }
 
