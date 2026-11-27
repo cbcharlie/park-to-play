@@ -15,8 +15,8 @@
  *   - `setVisible(true)` is what a tap on the tile does on the car (the SDK's
  *     `entryPointExecute`); the app then PLACEs itself, uploads its glyph
  *     atlas and draws a frame per tick from the emulator's daemon.
- *   - `app.json`'s `renderer` setting stays `software`, so the kit's own
- *     renderer client does not open the same socket: one app, one client.
+ *   - the kit's own renderer client must not open the same socket, so run
+ *     the emulator with `MGU_RENDERER=software` (one app, one client).
  *
  * `oap/tools/kit.mjs` copies this file, `app.json` and the modules of `src/`
  * into a checkout of the kit; nothing else here touches the kit's code.

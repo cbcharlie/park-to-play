@@ -16,7 +16,9 @@
  *   the list, which is the failure that bites hardest (it stops the install);
  * - every other require is an `sdk` name or a Node builtin;
  * - the tree's `main`, SOME/IP manifest, UI description, entry-point icon
- *   and en_GB strings exist.
+ *   and en_GB strings exist;
+ * - the page defines the state `ROOT_STATE` maps the tile to, and every page
+ *   it lists is for a head unit `tree/package.json` declares.
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -147,12 +149,46 @@ if (manifest && treePkg && application) {
   }
 
   const uis = app.uiDescriptions || [];
+  const declaredHmi = Array.isArray(treePkg.mguHmi) ? treePkg.mguHmi : [];
   if (!uis.length) note("rhmiData/application.json lists no uiDescriptions");
+  const states = new Set();
   for (const ui of uis) {
     for (const key of ["applicationFilePath", "uiDescriptionFilePath"]) {
       const file = ui[key] && path.join(treeDir, "rhmiData", ui[key]);
-      if (!file || !fs.existsSync(file)) note(`rhmiData/application.json ${key} ${ui[key]} does not exist`);
+      if (!file || !fs.existsSync(file)) {
+        note(`rhmiData/application.json ${key} ${ui[key]} does not exist`);
+        continue;
+      }
+      if (key !== "uiDescriptionFilePath") continue;
+      const description = readJson(file) || {};
+      for (const container of Object.values(description.containers || {})) {
+        if (container && container.type === "state" && container.name) states.add(container.name);
+      }
     }
+    for (const hmi of ui.hmi || []) {
+      if (declaredHmi.indexOf(hmi) < 0) {
+        note(`rhmiData/application.json has a ${hmi} page, which tree/package.json's mguHmi does not declare`);
+      }
+    }
+  }
+
+  /* The tile opens ROOT_STATE: a page that does not define it installs and
+   * then opens nothing (the bug this check exists for). */
+  const rootState = (() => {
+    try {
+      const source = fs.readFileSync(path.join(oap, "src", "app.js"), "utf8");
+      const match = /ROOT_STATE\s*=\s*['"]([^'"]+)['"]/.exec(source);
+      return match ? match[1] : null;
+    } catch {
+      return null;
+    }
+  })();
+  if (!rootState) note("src/app.js has no ROOT_STATE to map the tile to");
+  else if (states.size && !states.has(rootState)) {
+    note(
+      `no UI description defines the state ${rootState} (src/app.js ROOT_STATE); it defines ${[...states].join(", ")} ` +
+        "- regenerate the page from oap/kit/app.json (oap/README.md, 'The HMI page')"
+    );
   }
 
   const entry = (app.entryPoints || [])[0];

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "parktoplay_console",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "tree": "tree",
   "modules": [
     "src/app.js",

@@ -42,6 +42,6 @@ jobs:
             --prerelease \
             --notes "Park To Play ${GITHUB_REF_NAME#v}, packaged in the MGU Store release format from ${GITHUB_SHA}.
 
-          Add cbcharlie/park-to-play as a source in the Store (Settings, Add source, Releases) to see it listed.
+          These assets are the browser build. Add cbcharlie/park-to-play as a source in the Store and pick Releases to see it listed.
 
-          This is a browser prototype. The package matches the Store's format, but the head unit's OAP runtime cannot launch a DOM application, so treat this as a packaging preview rather than a working head-unit app. The README's Packaging and Scope sections explain what a real port needs."
+          For the head unit, add the same repository and pick the tag or branch instead (the Store's repo-tree layout): it installs parktoplay_console ${GITHUB_REF_NAME#v} and builds it on the unit against its own donor oap-sdk. That is the app whose tile opens the Park To Play screen; these release assets are not it. See oap/README.md."

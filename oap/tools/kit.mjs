@@ -72,7 +72,7 @@ console.log(`
 Run it in the emulator:
   cd ${kit}
   python3 kit/tools/build.py --preview-only ${id}   # no SDK: checks the page and the build
-  node kit/tools/emu.js ${id}                       # http://localhost:8077
+  MGU_RENDERER=software node kit/tools/emu.js ${id}  # http://localhost:8077
 
 The emulator's own build step calls build.py without --preview-only, so it
 needs an oap-sdk: node kit/tools/extract_sdk.js <your unit's app.js>, which

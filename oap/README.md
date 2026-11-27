@@ -22,7 +22,8 @@ src/online_app_fallback.js   the stand-in used when oap-sdk is absent
 tree/                        what the Store stages under /var/opt/<id>/
   package.json               name, version, main, mguHmi, window settings
   rhmiData/application.json  app + entry point uuids, ID7 UI description
-  rhmiData/uiDescriptions/ID7/  placeholder page and UI description
+  rhmiData/uiDescriptions/ID7/  the ID7 page (state MAIN) and UI description,
+                             generated from kit/app.json ("The HMI page")
 kit/app.json                 the same app as the idrive7-apps kit reads it
 kit/main.js                  the emulator's entry point: boots src/app.js
                              and shows its screen
@@ -33,11 +34,31 @@ tools/preview.mjs            offline rasteriser for the screenshot above
 
 ## Installing it on a car
 
-1. In MGU Store: **Settings → Add source**, enter `cbcharlie/park-to-play`,
-   choose **Repo tree**.
-2. The Store reads [`mgu-repo.json`](../mgu-repo.json) at the repository root,
-   stages `oap/` under `/var/opt/parktoplay_console/`, links the modules named in
-   `mgu-app.json` into `javascript/app.js` and registers the app.
+1. In MGU Store: **Settings → Add source**, enter `cbcharlie/park-to-play` and
+   pick a channel that is not Releases — the default branch (`branch`) or a tag
+   (`v0.2.0`). That is the Store's **repo-tree** layout: it reads
+   [`mgu-repo.json`](../mgu-repo.json) at the repository root. The same dialog's
+   **Releases** option only carries the browser preview package from
+   `.github/workflows/release.yml` and is not the head-unit app.
+2. The Store lists **Park To Play** from `mgu-repo.json` (title, description,
+   `mguHmi: ["ID7"]`) with the icon `oap/tree/rhmiData/application.json` gives
+   the entry point, and installs it on request.
+3. The head unit builds it: it copies `oap/tree/` into
+   `/var/opt/parktoplay_console/`, takes the oap-sdk modules from a stock BMW
+   app on the unit (a *donor* — no SDK is in this repository), links the modules
+   of `mgu-app.json` into `javascript/app.js` behind the donor's entry point
+   (`tree/package.json` `main` stays `javascript/runner.js`), and registers the
+   app. Nothing is compiled on the PC; `npm run oap:build` only checks the same
+   manifests and packs the folder for a USB stick.
+
+Then open the tile: the HMI page's state `MAIN` is what `mapEntryState` maps the
+entry point to, and the app paints over it through the Store's `mgu-render`.
+
+Two things the Store will refuse, so they have to be right: the app id must be
+one BMW does not use (`parktoplay_console` is ours), and every interface in
+`tree/manifest.json` must exist in the firmware's
+`/etc/oap/someip/someip-interfaces.json` — which is why the manifest only names
+`RemoteHmiApplication`, `EntryPointManager` and the platform proxies.
 
 `npm run oap:build` checks the same manifests the linker reads — ids and
 versions agree across `mgu-app.json`, `tree/package.json` and
@@ -78,7 +99,7 @@ git clone --depth 1 https://github.com/cauliflowermossgrape/idrive7-apps.git
 node oap/tools/kit.mjs ../idrive7-apps      # writes apps/parktoplay_console/
 cd ../idrive7-apps
 node kit/tools/extract_sdk.js <your unit's x_call app.js>   # emu's build wants an oap-sdk
-node kit/tools/emu.js parktoplay_console    # http://localhost:8077
+MGU_RENDERER=software node kit/tools/emu.js parktoplay_console   # :8077
 ```
 
 What `kit/` adds is only the shell: an `app.json` with one `canvas` screen
@@ -93,9 +114,36 @@ Two things in `src/` exist for that emulator and are right for the car too:
 reports no foreground gate (the emulator's) is taken as in front once shown,
 so nothing waits for an `X_STATE` that will never come.
 
-The app's `renderer` setting is `software` there so the kit's own renderer
-client stays off the socket: Park To Play is the only client, exactly as on
-the car, where it writes to the Store's `mgu-render`.
+Start it with `MGU_RENDERER=software` (as the staging tool prints) so the kit's
+own renderer client stays off the socket: Park To Play is the only client,
+exactly as on the car, where it writes to the Store's `mgu-render`.
+
+## The HMI page
+
+BMW publishes no widget schema, so `tree/rhmiData/uiDescriptions/ID7/` is
+generated rather than written: `kit/app.json` says the app has one `canvas`
+screen with no chrome, and the community kit composes the page from widget
+templates BMW's own apps use on this firmware (`LT_State_Laptimer` for a
+full-screen canvas, `LT_Label_1Graphic_Scalable` for the image area).
+
+```sh
+git clone --depth 1 https://github.com/cauliflowermossgrape/idrive7-apps.git
+npm run oap:kit -- ../idrive7-apps                 # apps/parktoplay_console/
+cd ../idrive7-apps && python3 kit/tools/build.py parktoplay_console
+# then copy, from dist/parktoplay_console/source/rhmiData/ into this tree:
+#   application.json, uiDescriptions/ID7/*, variantGroups/Common/texts/en_GB.json
+```
+
+The build step wants an `oap-sdk` to exist — the page is generated before the
+SDK is copied, so a placeholder `oap-sdk/{index.js,package.json}` is enough for
+this, and only this; the generated `node_modules/oap-sdk` is never shipped.
+`application.json` is edited afterwards to keep the `ID7` page only (the tree
+declares `mguHmi: ["ID7"]`) and to point the entry point at the icon already in
+`variantGroups/Common/images/`.
+
+`ROOT_STATE` in `src/app.js` is the state the tile opens — `MAIN`, the page's
+only state. `npm run oap:build` reads the page and fails if that state is not in
+it, and if `application.json` declares a head unit `tree/package.json` does not.
 
 ## What is fixed for the car
 
@@ -121,7 +169,7 @@ Found by checking the code against `docs/PUBLISHING.md` and
   icon, so the tile has a label and a picture.
 - **Entry point mapped to state `0`.** `mapEntryState` takes the tile's uuid and
   a state name; it now uses the uuid from `application.json` and the state
-  `ST_ParkToPlay_Main`.
+  `MAIN`, and `npm run oap:build` checks the page defines it.
 - **Letterboxing, keepalive, short messages.** The design is fitted to the
   reported area; a visible app sends GRAB once every 1.5 s without a tick, so
   the 3 s silence rule cannot hide it; malformed payloads are logged instead of
@@ -133,17 +181,16 @@ Found by checking the code against `docs/PUBLISHING.md` and
 
 - **No hardware verification.** There is no head unit, no `oap-sdk` (it is not
   on npm) and no `mgu-render` daemon in this project's environment. The client
-  was tested against the fake socket in `tools/smoke-oap.mjs`, not against a
-  car.
-- **The HMI description is a placeholder, and this is the real blocker.** BMW
-  does not publish the widget schema, so
-  `tree/rhmiData/uiDescriptions/ID7/application.xml` and `uiDescription.json`
-  exist only so the ID7 UI description resolves — and they define no state
-  called `ST_ParkToPlay_Main`, so `mapEntryState` will be refused and the tile
-  will open nothing. The Store's own app ships 50 KB of generated XML and a
-  120 KB UI description for the same job; they cannot be written blind. Generate
-  a page from a head unit (the Store's `tools/gen_rhmi.js` does this for its own
-  app) and set `ROOT_STATE` in `src/app.js` to the state it defines.
+  was tested against the fake socket in `tools/smoke-oap.mjs` and against the
+  kit emulator, not against a car.
+- **The page is generated, and still unverified on a unit.** BMW does not
+  publish the widget schema, so the page is not hand-written: it comes from
+  [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps)'s
+  `kit/tools/build.py`, which composes only widget templates that project's
+  author checked against BMW's own apps on this firmware (see "The HMI page").
+  That is the best evidence available without a head unit, not proof: a state
+  the HMI refuses, or a resource the SDK fails to load, still ends in a tile
+  that opens nothing.
 - **The screen is not interactive.** No input events are read; Continue, Add a
   cartridge and the cartridge rows are drawn, not wired.
 - **No NES core in the head-unit app.** The NES core is in the browser build. Porting it means

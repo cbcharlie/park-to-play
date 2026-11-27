@@ -1,6 +1,6 @@
 {
   "name": "parktoplay_console",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "An NES console for the parked car: cartridges from the USB drive, Bluetooth pads, four save slots and a parked-only interlock.",
   "private": false,
   "main": "javascript/runner.js",

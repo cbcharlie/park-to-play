@@ -17,9 +17,11 @@ const screen = require('./screen.js');
 const theme = require('./theme.js');
 
 const APP_ID = 'parktoplay_console';
-/* The HMI state the tile opens. It has to be a state of the page in
- * `tree/rhmiData/uiDescriptions/ID7/`, which is still a placeholder. */
-const ROOT_STATE = 'ST_ParkToPlay_Main';
+/* The HMI state the tile opens: the one state of the page in
+ * `tree/rhmiData/uiDescriptions/ID7/`, generated from `oap/kit/app.json`
+ * (oap/README.md, "The HMI page"). `npm run oap:build` fails if it is not
+ * there. */
+const ROOT_STATE = 'MAIN';
 const FPS = 30;
 /* An app shown that says nothing for 3 s is taken for hung and hidden. */
 const KEEPALIVE_MS = 1500;

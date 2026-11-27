@@ -1,30 +1,18 @@
 {
   "id": "parktoplay_console",
   "title": "Park To Play",
-  "description": "Park To Play on the emulator: the app draws its own screen through mgu-render, the way it does on the car. This is the emulator shell, not the installable package.",
-  "version": "0.1.0",
-  "vendor": "custom",
+  "description": "An NES console for the parked car: cartridges from the USB drive, Bluetooth pads, four save slots and a parked-only interlock.",
+  "version": "0.2.0",
+  "vendor": "Park To Play contributors",
   "loggingId": "OA9P",
   "iconGlyph": "P",
-  "mguHmi": ["ID7", "ID8"],
+  "mguHmi": ["ID7"],
   "screens": [
     {
       "name": "MAIN",
       "kind": "canvas",
       "title": "Park To Play",
       "chrome": false
-    }
-  ],
-  "settings": [
-    {
-      "key": "renderer",
-      "label": "Kit renderer",
-      "type": "choice",
-      "default": "software",
-      "options": [
-        ["software", "Park To Play draws itself (mgu-render)"],
-        ["auto", "The kit's own renderer"]
-      ]
     }
   ]
 }
