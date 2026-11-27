@@ -1,7 +1,7 @@
 {
   "name": "park-to-play",
   "private": true,
-  "version": "1.0.0",
+  "version": "0.1.0",
   "type": "module",
   "engines": {
     "node": ">=22.18.0"

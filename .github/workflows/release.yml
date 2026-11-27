@@ -1,0 +1,47 @@
+name: Preview release
+
+# Pushing a tag (v0.1.0) builds the MGU Store package on GitHub's runner and
+# publishes it as a GitHub release, so the assets always come from the tagged
+# commit and no package is uploaded by hand.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.18.0"
+          cache: npm
+
+      - run: npm ci
+      - run: npm test
+      - run: npm run package
+
+      - name: Check the package
+        run: |
+          ls -l dist/store
+          test -f "dist/store/parktoplay_console@${GITHUB_REF_NAME#v}.tgz"
+          test -f dist/store/mgu-store.json
+          test -f dist/store/parktoplay_console.png
+
+      - name: Publish the preview release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/store/* \
+            --title "Park To Play ${GITHUB_REF_NAME#v} (preview)" \
+            --prerelease \
+            --notes "Park To Play ${GITHUB_REF_NAME#v}, packaged in the MGU Store release format from ${GITHUB_SHA}.
+
+          Add cbcharlie/park-to-play as a source in the Store (Settings, Add source, Releases) to see it listed.
+
+          This is a browser prototype. The package matches the Store's format, but the head unit's OAP runtime cannot launch a DOM application, so treat this as a packaging preview rather than a working head-unit app. The README's Packaging and Scope sections explain what a real port needs."

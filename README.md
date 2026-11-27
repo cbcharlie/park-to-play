@@ -21,7 +21,7 @@ It is a **working prototype**, not a head-unit binary: the store front, cartridg
 - **Honest failure messages** — an unsupported mapper is flagged in the library and named in the player, instead of a blank screen.
 - **Parked-only gameplay** — frames are refused unless the transmission reads **P**; shifting out of Park pauses instantly, mutes audio and covers the screen.
 - **Responsive shell** — two-column player on wide, short head-unit screens; on-screen pad on touch devices; visible focus rings and reduced-motion support.
-- **Installable and packageable** — a web app manifest with an offline shell, plus `npm run package` for a store manifest with per-asset checksums.
+- **Installable and packageable** — a web app manifest with an offline shell, plus `npm run package` for an MGU Store release package (`parktoplay_console@<version>.tgz`), its `mgu-store.json` metadata and icon.
 - **Safety and storage settings** — interlock state, controller mapping, volume, scanlines, cartridge storage locations.
 
 ## Quick start
@@ -33,11 +33,11 @@ npm install
 npm run dev      # http://localhost:3000 (bound to 0.0.0.0)
 npm run build    # type-check + production build into dist/
 npm test         # emulator, USB scanner and ZIP importer smoke tests
-npm run package  # build + dist/mgu-package.json + dist/park-to-play-<version>.zip
+npm run package  # build + dist/store/ (MGU Store package, metadata, icon)
 npm run icons    # regenerate the PNG app icons from the P mark
 ```
 
-CI runs `npm ci`, the build, the tests and the packaging step on every push — see [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
+CI runs `npm ci`, the build, the tests and the packaging step on every push — see [`.github/workflows/ci.yml`](.github/workflows/ci.yml). A pushed `v*` tag publishes the package as a preview release through [`.github/workflows/release.yml`](.github/workflows/release.yml).
 
 ## Hosting the build
 
@@ -53,16 +53,27 @@ All state (cartridges, save states, settings) lives in the browser, so there is 
 
 The build is also **installable as an app**: [`public/manifest.webmanifest`](public/manifest.webmanifest) declares a standalone, landscape window, and [`public/sw.js`](public/sw.js) (registered only in production) caches the shell so the console still opens with a weak connection. In Chrome or Edge, use the install button in the address bar.
 
-This is still a hosted web application. Installing it onto a production iDrive 7 head unit needs an OEM-signed app package and vehicle-bus access, which no third party can obtain today — see [Scope and honesty](#scope-and-honesty) and [Packaging for a store](#packaging-for-a-store).
+This is still a hosted web application. Running it on a production iDrive 7 head unit needs a native OAP build against BMW's `oap-sdk` — see [Packaging for the MGU Store](#packaging-for-the-mgu-store) and [Scope and honesty](#scope-and-honesty).
 
-## Packaging for a store
+## Packaging for the MGU Store
 
-`npm run package` builds the app and writes two artefacts into `dist/`:
+`npm run package` builds the app and writes three release assets into `dist/store/`:
 
-- **`mgu-package.json`** — app id (`com.parktoplay.console`), version from `package.json`, entry point, display constraints (fullscreen, landscape, 960×480 minimum), requested permissions (`storage`, `gamepad`, `files.read`, `vehicle.gear`), and a SHA-256 plus byte count for every asset.
-- **`park-to-play-<version>.zip`** — the same bundle with the manifest inside, ready to upload.
+- **`parktoplay_console@<version>.tgz`** — the package itself, in the layout [MGU Store](https://github.com/robertnispeanu/mgu-store) reads from a GitHub release (its "Releases" layout): a flat tar+gzip with `package.json` at the archive root, `"mguHmi": ["ID7"]`, and the files that manifest names. The archive is deterministic — sorted members, owner 0:0, mode 0644, a fixed mtime and a gzip header with no name, no time and the Unix OS byte — so the same source always produces the same bytes and the same SHA-256. `LICENSE`, `NOTICE` and `licenses/` travel inside it, as Apache-2.0 section 4 requires.
+- **`mgu-store.json`** — the optional release asset that gives the app its title, description and icon in the Store.
+- **`parktoplay_console.png`** — that icon, under the Store's 128 KiB limit.
 
-**The `mgu-app/1` schema is this project's proposal, not an existing standard.** There is no public third-party MGU store and no app SDK for iDrive 7, so nothing here can be installed onto a production head unit. The manifest is the metadata contract such a store would need — identity, version, permissions, checksums — and is deliberately small enough to map onto whatever schema an internal store actually uses.
+Pushing a `v*` tag publishes all three: [`.github/workflows/release.yml`](.github/workflows/release.yml) builds on GitHub's runner, runs the tests and the packaging step, then creates a **preview** (pre-release) GitHub release with the assets attached — for example `v0.1.0`. Nothing is uploaded by hand and the assets always come from the tagged commit.
+
+To see it in the Store, add this repository as a source: **Settings → Add source**, then type `cbcharlie/park-to-play` and pick **Releases**.
+
+### What this does and does not do
+
+MGU Store is a real community project (GPL-3.0, by Robert Nispeanu and IterioDev) that installs **OAP apps** under `/var/opt/<id>/` on an iDrive 7 or iDrive 8 head unit. Those apps are JavaScript services linked against BMW's `oap-sdk` and drawn by the Store's own renderer (`mgu-render`); there is no browser engine in the car.
+
+Park To Play is a browser application — DOM, canvas, Web Audio, the Gamepad API. The package therefore declares `"mguRuntime": "browser"` and its entry point is `index.html`. The Store can list it and the release format is correct, but the head unit cannot launch it. Making it run in a car means porting the interface to `mgu-render` drawing calls and the emulator and audio to the OAP runtime; this package is the reproducible, format-correct starting point for that work, not a working head-unit build.
+
+If you only want the browser app, `npm run build` plus any HTTPS host is all you need — PWA install is the working path today.
 
 ## Adding cartridges
 
@@ -164,7 +175,7 @@ public/manifest.webmanifest, public/sw.js, public/icons/   installable app shell
 tools/
   make-demo-rom.mjs       builds the demo cartridge from 6502 source
   make-icons.mjs          renders the PNG app icons with no image tooling
-  pack.mjs                writes mgu-package.json and the store zip
+  pack.mjs                writes the MGU Store release package and metadata
   smoke-rom.mjs           headless emulator test
   smoke-usb.mjs           folder scanner test
   smoke-zip.mjs           ZIP importer test
@@ -210,7 +221,7 @@ No third-party fonts, images, sound effects or ROMs are bundled. The interface u
 
 ## Scope and honesty
 
-- This is a **browser prototype of the product surface**, not an installable iDrive 7 (MGU) application. BMW does not publish a third-party app SDK for the head unit; a real integration requires OEM signing and vehicle-bus access.
+- This is a **browser prototype of the product surface**. It ships in the MGU Store's release format, but the head unit runs OAP apps — JavaScript services drawn by `mgu-render`, with no browser engine — so the package lists and installs without launching on a car. A real port needs an OAP entry point and BMW's `oap-sdk`.
 - **"100% ROM compatibility" is not achievable** by any NES emulator. Check the mapper list above and test your own cartridges.
 - The parked-only behaviour is demonstrated against simulated vehicle signals. A shipping implementation must read the real gear and wheel-speed signals and be validated against the vehicle's own safety requirements.
 - Use ROM files you are legally entitled to. This repository contains none.
