@@ -1,0 +1,43 @@
+Park To Play
+Copyright 2026 Park To Play contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+It includes the following third-party software, used unmodified.
+
+jsnes 2.1.0
+Copyright 2020 Ben Firshman
+Licensed under the Apache License, Version 2.0
+https://github.com/bfirsh/jsnes
+NES core: 6502 CPU, PPU, APU, mappers and save states.
+
+fflate 0.8.3
+Copyright (c) 2026 Arjun Barrett
+Licensed under the MIT License
+https://github.com/101arrowz/fflate
+ZIP archive inflation.
+
+React 19.3.1 and React DOM 19.3.1
+Copyright (c) Meta Platforms, Inc. and affiliates
+Licensed under the MIT License
+https://react.dev
+User interface runtime.
+
+Build-time tools (not included in the distributed browser bundle):
+
+  Vite 7.3.8 — MIT — VoidZero Inc. and Vite contributors — https://vite.dev
+  @vitejs/plugin-react 5.2.0 — MIT — Vite contributors
+  TypeScript 5.9.3 — Apache License, Version 2.0 — Microsoft Corporation
+
+The full licence text of each component is reproduced in the licenses/
+directory and is also available in the corresponding node_modules package.
+
+The bundled demo cartridge (public/roms/parked-proto.nes), its generator
+(tools/make-demo-rom.mjs), the interface artwork, icon set and all original
+source code are original works of the Park To Play contributors and are
+released under the Apache License, Version 2.0.
+
+No game ROMs, fonts, photographs or other third-party assets are included.
+
+"Park To Play" is the name of this project. The Apache License, Version 2.0
+grants no trademark rights (section 6), so redistributions may not present
+themselves as Park To Play without permission.

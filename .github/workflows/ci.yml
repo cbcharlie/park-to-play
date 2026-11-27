@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Test
+        run: npm test
+
+      - name: Package for a store
+        run: node tools/pack.mjs
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: mgu-package
+          path: |
+            dist/mgu-package.json
+            dist/park-to-play-*.zip
+          if-no-files-found: error

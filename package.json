@@ -1,0 +1,34 @@
+{
+  "name": "park-to-play",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "description": "Park To Play — in-car app store and retro console for BMW iDrive 7 (prototype)",
+  "license": "Apache-2.0",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 3000",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 3000",
+    "package": "npm run build && node tools/pack.mjs",
+    "icons": "node tools/make-icons.mjs",
+    "typecheck": "tsc --noEmit",
+    "rom": "node tools/make-demo-rom.mjs",
+    "test": "node tools/smoke-rom.mjs && node tools/smoke-usb.mjs && node tools/smoke-zip.mjs"
+  },
+  "dependencies": {
+    "fflate": "^0.8.3",
+    "jsnes": "^2.1.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "typescript": "^5.9.0",
+    "vite": "^7.1.0"
+  }
+}
