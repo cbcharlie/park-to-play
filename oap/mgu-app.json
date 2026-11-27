@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "id": "parktoplay_console",
+  "version": "0.1.0",
+  "tree": "tree",
+  "modules": [
+    "src/app.js",
+    "src/screen.js",
+    "src/render.js",
+    "src/font.js",
+    "src/theme.js"
+  ],
+  "sdk": [
+    "oap-sdk/src/core/OnlineApp.js",
+    "oap-sdk/src/logging/logging"
+  ]
+}

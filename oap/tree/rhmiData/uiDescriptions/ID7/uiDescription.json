@@ -1,0 +1,6 @@
+{
+  "schemaVersion": "1.3.0",
+  "name": "parktoplay_console",
+  "pages": [],
+  "note": "Placeholder. The app draws its own screen through mgu-render; this file exists so the ID7 UI description resolves. Validate it against a donor head unit before relying on the HMI page."
+}

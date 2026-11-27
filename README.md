@@ -21,7 +21,8 @@ It is a **working prototype**, not a head-unit binary: the store front, cartridg
 - **Honest failure messages** — an unsupported mapper is flagged in the library and named in the player, instead of a blank screen.
 - **Parked-only gameplay** — frames are refused unless the transmission reads **P**; shifting out of Park pauses instantly, mutes audio and covers the screen.
 - **Responsive shell** — two-column player on wide, short head-unit screens; on-screen pad on touch devices; visible focus rings and reduced-motion support.
-- **Installable and packageable** — a web app manifest with an offline shell, plus `npm run package` for an MGU Store release package (`parktoplay_console@<version>.tgz`), its `mgu-store.json` metadata and icon.
+- **Installable and packageable** — a web app manifest with an offline shell, plus `npm run package` for an MGU Store release package (`parktoplay_console_web@<version>.tgz`), its `mgu-store.json` metadata and icon.
+- **Head-unit app** — [`oap/`](oap/) is a real OAP service that installs through the Store's repo-tree layout and paints the console itself through `mgu-render` ([screenshot](artifacts/oap-wrapper.png)); it draws the launcher today, with the emulator still to port.
 - **Safety and storage settings** — interlock state, controller mapping, volume, scanlines, cartridge storage locations.
 
 ## Quick start
@@ -34,6 +35,9 @@ npm run dev      # http://localhost:3000 (bound to 0.0.0.0)
 npm run build    # type-check + production build into dist/
 npm test         # emulator, USB scanner and ZIP importer smoke tests
 npm run package  # build + dist/store/ (MGU Store package, metadata, icon)
+npm run oap:build    # head-unit app: validate + dist/store/*.src.tgz
+npm run oap:test     # head-unit app: fake renderer, draw-op and protocol test
+npm run oap:preview  # head-unit app: rasterise its screen to artifacts/oap-wrapper.png
 npm run icons    # regenerate the PNG app icons from the P mark
 ```
 
@@ -59,9 +63,9 @@ This is still a hosted web application. Running it on a production iDrive 7 head
 
 `npm run package` builds the app and writes three release assets into `dist/store/`:
 
-- **`parktoplay_console@<version>.tgz`** — the package itself, in the layout [MGU Store](https://github.com/robertnispeanu/mgu-store) reads from a GitHub release (its "Releases" layout): a flat tar+gzip with `package.json` at the archive root, `"mguHmi": ["ID7"]`, and the files that manifest names. The archive is deterministic — sorted members, owner 0:0, mode 0644, a fixed mtime and a gzip header with no name, no time and the Unix OS byte — so the same source always produces the same bytes and the same SHA-256. `LICENSE`, `NOTICE` and `licenses/` travel inside it, as Apache-2.0 section 4 requires.
+- **`parktoplay_console_web@<version>.tgz`** — the package itself, in the layout [MGU Store](https://github.com/robertnispeanu/mgu-store) reads from a GitHub release (its "Releases" layout): a flat tar+gzip with `package.json` at the archive root, `"mguHmi": ["ID7"]`, and the files that manifest names. The archive is deterministic — sorted members, owner 0:0, mode 0644, a fixed mtime and a gzip header with no name, no time and the Unix OS byte — so the same source always produces the same bytes and the same SHA-256. `LICENSE`, `NOTICE` and `licenses/` travel inside it, as Apache-2.0 section 4 requires.
 - **`mgu-store.json`** — the optional release asset that gives the app its title, description and icon in the Store.
-- **`parktoplay_console.png`** — that icon, under the Store's 128 KiB limit.
+- **`parktoplay_console_web.png`** — that icon, under the Store's 128 KiB limit. (`parktoplay_console` without the suffix is the head-unit app below; the `v0.1.0` release predates the split and still carries the old `parktoplay_console` names.)
 
 Pushing a `v*` tag publishes all three: [`.github/workflows/release.yml`](.github/workflows/release.yml) builds on GitHub's runner, runs the tests and the packaging step, then creates a **preview** (pre-release) GitHub release with the assets attached — for example `v0.1.0`. Nothing is uploaded by hand and the assets always come from the tagged commit.
 
@@ -71,9 +75,22 @@ To see it in the Store, add this repository as a source: **Settings → Add sour
 
 MGU Store is a real community project (GPL-3.0, by Robert Nispeanu and IterioDev) that installs **OAP apps** under `/var/opt/<id>/` on an iDrive 7 or iDrive 8 head unit. Those apps are JavaScript services linked against BMW's `oap-sdk` and drawn by the Store's own renderer (`mgu-render`); there is no browser engine in the car.
 
-Park To Play is a browser application — DOM, canvas, Web Audio, the Gamepad API. The package therefore declares `"mguRuntime": "browser"` and its entry point is `index.html`. The Store can list it and the release format is correct, but the head unit cannot launch it. Making it run in a car means porting the interface to `mgu-render` drawing calls and the emulator and audio to the OAP runtime; this package is the reproducible, format-correct starting point for that work, not a working head-unit build.
+This package is the browser app — DOM, canvas, Web Audio, the Gamepad API — so it declares `"mguRuntime": "browser"` and its entry point is `index.html`. The Store lists and installs it, and the release format is correct, but a head unit cannot launch it.
 
-If you only want the browser app, `npm run build` plus any HTTPS host is all you need — PWA install is the working path today.
+If you only want the browser app, `npm run build` plus any HTTPS host is all you need — PWA install is the working path today. To get something a car can actually start, use the OAP wrapper below.
+
+## The head-unit app (OAP wrapper)
+
+[`oap/`](oap/) is the Park To Play app a car can start: a small CommonJS service built on the OAP lifecycle, installed by MGU Store, drawing its screen through the Store's `mgu-render` socket instead of building RHMI widgets.
+
+![The wrapper's launcher screen](artifacts/oap-wrapper.png)
+
+- **Repo-tree layout.** `mgu-repo.json` at the repository root points the Store at `oap/`, whose `mgu-app.json` names its modules, the staged tree (`oap/tree/`) and the SDK. Add the repository as a source and pick **Repo tree** — no release asset is involved. `npm run oap:build` validates the same manifests and, if you want a file to carry on a USB stick, writes `dist/store/parktoplay_console@<version>.src.tgz`.
+- **Drawing.** `oap/src/render.js` speaks `mgu-render/1` directly: length-prefixed messages over `/run/mgu-render/render.sock`, a native HELLO, then frame buffers of draw ops. `oap/src/screen.js` composes the launcher — top bar, hero, cartridge rows, footer — and `oap/src/font.js` carries a self-authored 5×7 glyph atlas, because the protocol draws text from atlases and ships none.
+- **Lifecycle.** `oap/src/app.js` extends `OnlineApp`, registers the tile's entry point on `initialized`, connects the renderer, asks for an app layer at 1440×540, and draws on every TICK at 30 fps. Without `oap-sdk` it falls back to a stand-in (`oap/src/online_app_fallback.js`), so the code runs on a desktop for review.
+- **Parked interlock.** The screen is only ever painted in front while the car's HMI shows the app, and BMW already gates that on the gear; `setParked(false)` is the hook a vehicle-bus source drives once one exists.
+
+What is **not** wired yet: nothing on this screen is interactive (no input events are consumed, and Continue does not start a game), the NES core lives in the browser build only, and no head unit, `oap-sdk` or `mgu-render` daemon was available here — so the wrapper is verified against a fake socket, not against a car. The three files under `oap/tree/rhmiData/uiDescriptions/ID7/` are placeholders for a widget description BMW does not publish. [`oap/README.md`](oap/README.md) spells all of that out.
 
 ## Adding cartridges
 
@@ -172,13 +189,26 @@ src/
   styles.css              design system, layout and accessibility rules
 public/roms/              bundled original demo cartridge
 public/manifest.webmanifest, public/sw.js, public/icons/   installable app shell
-tools/
-  make-demo-rom.mjs       builds the demo cartridge from 6502 source
+oap/                      the head-unit app (OAP), installed through mgu-repo.json
+  mgu-app.json            source-package manifest: id, version, modules, sdk
+  src/app.js              OnlineApp lifecycle, entry point, 30 fps draw loop
+  src/render.js           mgu-render/1 client and the draw-op builder
+  src/screen.js           the launcher screen, in draw ops
+  src/font.js             5x7 glyph atlas for the renderer's text op
+  src/theme.js, src/sdk.js  palette, metrics and the SDK/fallback switch
+  tree/                   what the Store stages: package.json, rhmiData/
+  tools/build.mjs         manifest checks + source package
+  tools/preview.mjs       offline rasteriser for artifacts/oap-wrapper.png
+mgu-repo.json             repo-tree manifest the Store reads
+src/
+  App.tsx                 app shell, library state, USB/ZIP import pipeline
   make-icons.mjs          renders the PNG app icons with no image tooling
   pack.mjs                writes the MGU Store release package and metadata
   smoke-rom.mjs           headless emulator test
   smoke-usb.mjs           folder scanner test
   smoke-zip.mjs           ZIP importer test
+  smoke-oap.mjs           OAP wrapper test against a fake renderer
+  tgz.mjs                 deterministic tar+gzip writer shared by both packagers
 .github/workflows/ci.yml  install, build, test and package on every push
 artifacts/                screenshots used by this README
 licenses/                 verbatim third-party licence texts
@@ -221,7 +251,8 @@ No third-party fonts, images, sound effects or ROMs are bundled. The interface u
 
 ## Scope and honesty
 
-- This is a **browser prototype of the product surface**. It ships in the MGU Store's release format, but the head unit runs OAP apps — JavaScript services drawn by `mgu-render`, with no browser engine — so the package lists and installs without launching on a car. A real port needs an OAP entry point and BMW's `oap-sdk`.
+- The **browser build is not a head-unit app**: a car has no browser engine, so that package lists and installs in the Store without launching.
+- The **head-unit app is [`oap/`](oap/)** — a real OAP service that draws real `mgu-render` frames. It is verified against a fake renderer only: no car, no `oap-sdk` (not on npm) and no `mgu-render` daemon were available, its HMI description is a placeholder, and the emulator, input and audio still have to move off the browser.
 - **"100% ROM compatibility" is not achievable** by any NES emulator. Check the mapper list above and test your own cartridges.
 - The parked-only behaviour is demonstrated against simulated vehicle signals. A shipping implementation must read the real gear and wheel-speed signals and be validated against the vehicle's own safety requirements.
 - Use ROM files you are legally entitled to. This repository contains none.

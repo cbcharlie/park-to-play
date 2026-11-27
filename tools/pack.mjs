@@ -1,26 +1,24 @@
 /**
- * Packages the built app in the MGU Store "Releases" layout: a flat `.tgz`
- * named `<id>@<version>.tgz`, its files at the archive root as
- * `tools/oap_pack.js` in the MGU Store repository writes them, plus the
- * `mgu-store.json` release asset that gives the app a title and icon.
+ * Packages the browser build in the MGU Store "Releases" layout: a flat
+ * `.tgz` named `<id>@<version>.tgz` with its files at the archive root, the
+ * way MGU Store's `tools/oap_pack.js` writes them, plus the `mgu-store.json`
+ * release asset that gives the app a title and icon.
  *
- * The archive is deterministic — sorted members, owner 0:0, mode 0644, one
- * fixed mtime and a gzip header with no name, no time and the Unix OS byte —
- * so the same tree always produces the same bytes and the same SHA-256.
+ * The archive is deterministic (see `tools/tgz.mjs`), so the same tree always
+ * produces the same bytes and the same SHA-256.
  *
- * Park To Play is a browser application, so the package carries
- * `"mguRuntime": "browser"`: the Store can list and install it, but the head
- * unit's OAP runtime cannot launch a DOM application (see the README).
+ * Park To Play's browser build carries `"mguRuntime": "browser"`: the Store
+ * can list and install it, but the head unit's OAP runtime cannot launch a
+ * DOM application. The OAP wrapper in `oap/` is the path to a native build.
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import zlib from "node:zlib";
+import { tgz } from "./tgz.mjs";
 
-const APP_ID = "parktoplay_console";
-const MTIME = Math.floor(Date.UTC(2026, 9, 18) / 1000);
-const GZIP_OS_BYTE = 9;
-const GZIP_OS_UNIX = 3;
+/* The OAP wrapper owns the id `parktoplay_console` (see `oap/` and
+ * `mgu-repo.json`); the browser build publishes beside it under its own id. */
+const APP_ID = "parktoplay_console_web";
 
 const root = process.cwd();
 const dist = path.join(root, "dist");
@@ -34,55 +32,9 @@ if (!fs.existsSync(indexPath)) {
 
 const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
 
-/* ------------------------------------------------------------------ */
-/* Deterministic tar + gzip (the writer MGU Store uses)                */
-/* ------------------------------------------------------------------ */
-
-function header(name, size, mode, mtime) {
-  const octal = (value, width) => `${value.toString(8).padStart(width - 1, "0")}\0`;
-  const h = Buffer.alloc(512);
-  let prefix = "";
-  let base = name;
-  if (Buffer.byteLength(name) > 100) {
-    const cut = name.lastIndexOf("/", 155);
-    prefix = name.slice(0, cut);
-    base = name.slice(cut + 1);
-  }
-  h.write(base, 0, 100, "utf8");
-  h.write(octal(mode, 8), 100);
-  h.write(octal(0, 8), 108);
-  h.write(octal(0, 8), 116);
-  h.write(octal(size, 12), 124);
-  h.write(octal(mtime, 12), 136);
-  h.write("        ", 148);
-  h.write("0", 156);
-  h.write("ustar\0", 257);
-  h.write("00", 263);
-  h.write(prefix, 345, 155, "utf8");
-  let sum = 0;
-  for (let i = 0; i < 512; i += 1) sum += h[i];
-  h.write(`${octal(sum, 7)} `, 148);
-  return h;
-}
-
-function tgz(entries, mtime) {
-  const parts = [];
-  for (const entry of entries) {
-    parts.push(header(entry.name, entry.data.length, entry.mode, mtime), entry.data);
-    const pad = (512 - (entry.data.length % 512)) % 512;
-    if (pad) parts.push(Buffer.alloc(pad));
-  }
-  parts.push(Buffer.alloc(1024));
-  const out = zlib.gzipSync(Buffer.concat(parts), { level: 9 });
-  out[GZIP_OS_BYTE] = GZIP_OS_UNIX;
-  return out;
-}
-
-/* ------------------------------------------------------------------ */
-/* Package contents                                                    */
-/* ------------------------------------------------------------------ */
-
 /** The built app, minus the release assets written below and build noise. */
+const REL_EXCLUDED = /\.(zip|map)$/;
+
 function walk(dir, base = "") {
   const out = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -95,7 +47,6 @@ function walk(dir, base = "") {
   return out;
 }
 
-const REL_EXCLUDED = /\.(zip|map)$/;
 const appFiles = walk(dist).sort();
 
 /** Licence and notice files travel with the binary (Apache-2.0 §4). */
@@ -131,16 +82,15 @@ for (const rel of files) {
 }
 
 const packageName = `${APP_ID}@${pkg.version}.tgz`;
-const packageBytes = tgz(entries, MTIME);
+const packageBytes = tgz(entries);
 fs.writeFileSync(path.join(outDir, packageName), packageBytes);
 
 /* ------------------------------------------------------------------ */
 /* Release metadata: title, description and icon (mgu-store.json)      */
 /* ------------------------------------------------------------------ */
 
-const iconSource = path.join(root, "public", "icons", "icon-512.png");
+const iconBytes = fs.readFileSync(path.join(root, "public", "icons", "icon-512.png"));
 const iconName = `${APP_ID}.png`;
-const iconBytes = fs.readFileSync(iconSource);
 if (iconBytes.length > 128 * 1024) {
   console.error(`${iconName} is ${iconBytes.length} bytes — the Store's icon limit is 128 KiB.`);
   process.exit(1);

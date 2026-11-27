@@ -29,9 +29,9 @@ jobs:
       - name: Check the package
         run: |
           ls -l dist/store
-          test -f "dist/store/parktoplay_console@${GITHUB_REF_NAME#v}.tgz"
+          test -f "dist/store/parktoplay_console_web@${GITHUB_REF_NAME#v}.tgz"
           test -f dist/store/mgu-store.json
-          test -f dist/store/parktoplay_console.png
+          test -f dist/store/parktoplay_console_web.png
 
       - name: Publish the preview release
         env:

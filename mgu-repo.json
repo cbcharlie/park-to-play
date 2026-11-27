@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "components": [
+    {
+      "id": "parktoplay_console",
+      "kind": "app",
+      "path": "oap",
+      "title": "Park To Play",
+      "description": "An NES console for the parked car: cartridges from the USB drive, Bluetooth pads, four save slots and a parked-only interlock.",
+      "mguHmi": ["ID7"]
+    }
+  ]
+}

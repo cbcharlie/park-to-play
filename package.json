@@ -13,10 +13,13 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
     "package": "npm run build && node tools/pack.mjs",
+    "oap:build": "node oap/tools/build.mjs",
+    "oap:test": "node tools/smoke-oap.mjs",
+    "oap:preview": "node oap/tools/preview.mjs",
     "icons": "node tools/make-icons.mjs",
     "typecheck": "tsc --noEmit",
     "rom": "node tools/make-demo-rom.mjs",
-    "test": "node tools/smoke-rom.mjs && node tools/smoke-usb.mjs && node tools/smoke-zip.mjs"
+    "test": "node tools/smoke-rom.mjs && node tools/smoke-usb.mjs && node tools/smoke-zip.mjs && node tools/smoke-oap.mjs"
   },
   "dependencies": {
     "fflate": "^0.8.3",

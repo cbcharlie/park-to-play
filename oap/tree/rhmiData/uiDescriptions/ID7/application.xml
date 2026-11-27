@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Park To Play - ID7 HMI page.
+
+  The wrapper paints its own screen through mgu-render (see ../../../src/),
+  so this page only has to exist for the app manager to register the tile and
+  hand the app its focus. It is a placeholder written from the field list in
+  `rhmiData/application.json`: BMW does not publish the widget schema, so
+  validate it against a donor head unit before relying on the tile.
+-->
+<application name="parktoplay_console" version="1.3.0" defaultLanguage="en_GB"/>

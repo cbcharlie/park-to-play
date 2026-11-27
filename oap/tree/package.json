@@ -1,0 +1,32 @@
+{
+  "name": "parktoplay_console",
+  "version": "0.1.0",
+  "description": "An NES console for the parked car: cartridges from the USB drive, Bluetooth pads, four save slots and a parked-only interlock.",
+  "private": false,
+  "main": "javascript/runner.js",
+  "oapAppSettings": {
+    "maxDiskUsage": 26214400,
+    "cpuLimit": 30,
+    "memoryThresholdKB": 131072,
+    "priority": "PRIO_MEDIUM",
+    "visibility": "FOREGROUND",
+    "latencyClass": "FOREGROUND",
+    "loggingId": "PRKP",
+    "userLoginRequired": false,
+    "backgroundPriority": 150
+  },
+  "files": [
+    "javascript",
+    "rhmiData",
+    "package.json"
+  ],
+  "engines": {
+    "node": ">=8.7.0"
+  },
+  "author": "Park To Play contributors",
+  "license": "Apache-2.0",
+  "mguHmi": [
+    "ID7"
+  ],
+  "mguInternet": false
+}
