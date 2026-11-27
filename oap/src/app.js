@@ -15,6 +15,9 @@ const { Renderer, Ops, MODE_LAYER } = require('./render.js');
 const font = require('./font.js');
 const screen = require('./screen.js');
 const theme = require('./theme.js');
+const Console = require('./nes.js');
+const Pad = require('./pad.js');
+const roms = require('./roms.js');
 
 const APP_ID = 'parktoplay_console';
 /* The HMI state the tile opens: the one state of the page in
@@ -23,6 +26,10 @@ const APP_ID = 'parktoplay_console';
  * there. */
 const ROOT_STATE = 'MAIN';
 const FPS = 30;
+/* A game runs on the renderer's ticks, one emulated frame each. */
+const GAME_FPS = 60;
+/* The pixmap the NES picture is uploaded into: one per app, reused. */
+const PIXMAP_ID = 1;
 /* An app shown that says nothing for 3 s is taken for hung and hidden. */
 const KEEPALIVE_MS = 1500;
 
@@ -45,9 +52,19 @@ class ParkToPlay extends OnlineApp {
     this._keepalive = null;
     /* The demo cartridge ships with the browser build; on the car the drive
      * is scanned by the updater's mount, which is not wired up yet. */
-    this._cartridges = [
-      { title: 'PARKED PROTO', meta: 'NROM · 40 KB · DEMO' }
-    ];
+    this._cartridges = [];
+    /* 'library' (the launcher) or 'game' (a cartridge running). */
+    this._mode = 'library';
+    this._nes = new Console({ log: (message) => logger.info(message) });
+    this._pad = new Pad({
+      nes: this._nes,
+      log: (message) => logger.info(message),
+      onPress: () => this._onPress()
+    });
+    this._pixmapReady = false;
+    this._paletteVersion = 0;
+    this._uploaded = null;
+    this._tickAt = 0;
     this._shutdownPromise = null;
 
     this.on('initialized', () => {
@@ -70,6 +87,7 @@ class ParkToPlay extends OnlineApp {
     const pkg = this._packageJson || this.packageJson;
     const version = (pkg && pkg.version) || '0.1.0';
     logger.info(`parktoplay_console v${version} starting`);
+    this._scanCartridges();
 
     /* Connect first: a tap can arrive while the tile is being registered. */
     this._connectRenderer();
@@ -135,9 +153,11 @@ class ParkToPlay extends OnlineApp {
     });
 
     this._renderer.on('ready', (info) => this._onRendererReady(info));
-    this._renderer.on('tick', () => this._draw());
-    this._renderer.on('closed', () => this._show(false));
+    this._renderer.on('tick', () => this._onTick());
+    this._renderer.on('closed', () => this._onClosed());
     this._renderer.on('state', (state) => this._onState(state));
+    this._renderer.on('controller', (payload) => this._pad.handleCcu(payload));
+    this._renderer.on('touch', (payload) => this._pad.handleTouch(payload));
     this._renderer.on('disconnect', () => logger.warn('renderer went away; reconnecting'));
     this._renderer.on('unavailable', (error) => {
       /* Without a renderer the app still runs; a fuller build would fall
@@ -185,7 +205,10 @@ class ParkToPlay extends OnlineApp {
       placement.scale, placement.ox, placement.oy
     );
     this._renderer.atlas(screen.ATLAS_ID, this._atlas.width, this._atlas.height, this._atlas.alpha);
-    this._renderer.fps(FPS);
+    this._renderer.fps(this._mode === 'game' ? GAME_FPS : FPS);
+    this._renderer.grab(this._visible && this._mode === 'game');
+    /* the renderer keeps no resources for a connection that dropped */
+    this._pixmapReady = false;
     this._renderer.show(this._visible);
     if (this._visible) this._draw();
   }
@@ -199,27 +222,191 @@ class ParkToPlay extends OnlineApp {
 
   _show(on) {
     this._visible = Boolean(on);
+    /* Leaving the screen ends the game: the HMI's back, a popup, a call. */
+    if (!this._visible && this._mode === 'game') this._leaveGame(true);
     if (!this._renderer || !this._renderer.connected) return;
     this._renderer.show(this._visible);
     if (this._visible) this._draw();
+  }
+
+  /** The HMI hid the app (a tap outside, the app picker): stop and go back. */
+  _onClosed() {
+    if (this._mode === 'game') this._leaveGame(true);
+    this._show(false);
+  }
+
+  /**
+   * One renderer tick: advance the game by the frames that are due, then draw.
+   * The tick rate is the renderer's (GAME_FPS while playing), so the game's
+   * clock is the display's; a slow frame catches up by at most three frames,
+   * so a stalled page cannot spiral.
+   */
+  _onTick() {
+    if (this._mode === 'game' && this._nes.loaded) {
+      const now = Date.now();
+      const elapsed = this._tickAt ? Math.min(50, now - this._tickAt) : 16.7;
+      this._tickAt = now;
+      const steps = Math.max(1, Math.min(3, Math.round(elapsed / 16.7)));
+      for (let i = 0; i < steps; i += 1) this._nes.frame();
+    }
+    this._draw();
   }
 
   _draw() {
     if (!this._renderer || !this._renderer.connected || !this._visible || !this._inFront) return;
     const ops = new Ops();
     /* Always the design size: PLACE scales and centres it on the real area. */
-    screen.draw(ops, {
-      width: theme.SCREEN.width,
-      height: theme.SCREEN.height,
-      atlas: this._atlas,
-      parked: this._parked,
-      cartridges: this._cartridges,
-      controller: this._controller,
-      fps: this._fps
-    });
+    if (this._mode === 'game' && this._nes.loaded) {
+      this._uploadFrame();
+      screen.drawGame(ops, {
+        width: theme.SCREEN.width,
+        height: theme.SCREEN.height,
+        atlas: this._atlas,
+        imageId: PIXMAP_ID,
+        title: this._nes.title,
+        buttons: this._pad.buttons(),
+        fps: this._fps
+      });
+    } else {
+      screen.draw(ops, {
+        width: theme.SCREEN.width,
+        height: theme.SCREEN.height,
+        atlas: this._atlas,
+        parked: this._parked,
+        cartridges: this._libraryRows(),
+        controller: this._controller,
+        fps: this._fps
+      });
+    }
     this._renderer.frame(ops);
     this._lastFrameAt = Date.now();
     this._countFrame();
+  }
+
+  /** What the launcher lists: the cartridge's title and size. */
+  _libraryRows() {
+    return this._cartridges.map((cartridge) => ({
+      title: cartridge.title,
+      meta: `${Math.round(cartridge.size / 1024)} KB`
+    }));
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Cartridges                                                        */
+  /* ---------------------------------------------------------------- */
+
+  _scanCartridges() {
+    try {
+      this._cartridges = roms.scan((message) => logger.warn(message));
+    } catch (error) {
+      logger.error(`cartridges: ${error && error.message}`);
+      this._cartridges = [];
+    }
+    const titles = this._cartridges.map((cartridge) => cartridge.title).join(', ') || 'none';
+    logger.info(`cartridges: ${this._cartridges.length} (${titles})`);
+    return this._cartridges;
+  }
+
+  /** A press on the controller (or a tap): on the launcher it opens a game. */
+  _onPress() {
+    if (this._mode === 'library' && this._visible) this.play(0);
+  }
+
+  /** Starts the cartridge at `index` (the launcher's first row by default). */
+  play(index) {
+    if (!this._cartridges.length) {
+      logger.warn('play: no cartridge to play');
+      return false;
+    }
+    const cartridge = this._cartridges[index || 0];
+    if (!cartridge) return false;
+    try {
+      this._nes.load(roms.read(cartridge.file), cartridge.title);
+    } catch (error) {
+      logger.error(`cartridge ${cartridge.title}: ${error && error.message}`);
+      return false;
+    }
+    this._mode = 'game';
+    this._pixmapReady = false;
+    this._paletteVersion = 0;
+    this._uploaded = null;
+    this._tickAt = 0;
+    logger.info(`playing ${cartridge.title} (${cartridge.file})`);
+    if (this._renderer && this._renderer.connected) {
+      this._renderer.fps(GAME_FPS);
+      this._renderer.grab(true);
+    }
+    this._draw();
+    return true;
+  }
+
+  /** Ends the game and goes back to the launcher. */
+  _leaveGame(hidden) {
+    if (this._mode !== 'game') return;
+    this._mode = 'library';
+    this._pad.releaseAll();
+    this._nes.releaseAll();
+    this._tickAt = 0;
+    if (this._renderer && this._renderer.connected) {
+      this._renderer.fps(FPS);
+      this._renderer.grab(false);
+    }
+    logger.info('back to the library');
+    if (!hidden) this._draw();
+  }
+
+  /**
+   * Uploads the frame: an opaque RGBA pixmap in 256x240, written in bands of
+   * changed rows (X_PIXMAP once per connection, X_PIXELS per frame). A whole
+   * NES frame is 240 KB, so sending only what moved keeps a 60 fps game off
+   * the socket's back.
+   */
+  _uploadFrame() {
+    const renderer = this._renderer;
+    const pixels = this._nes.indices;
+    if (!renderer || !pixels) return;
+    if (!this._pixmapReady) {
+      /* INDEX8: one byte a pixel, the palette beside it. An NES frame is 16
+       * colours, and 61 KB travels further than 240 KB at 60 fps. */
+      renderer.pixmap(PIXMAP_ID, Console.WIDTH, Console.HEIGHT, 3, 0);
+      this._pixmapReady = true;
+      this._paletteVersion = 0;
+      this._uploaded = null;
+    }
+    if (this._paletteVersion !== this._nes.paletteVersion) {
+      renderer.palette(PIXMAP_ID, this._nes.palette);
+      this._paletteVersion = this._nes.paletteVersion;
+      /* the palette is new, so every pixel that uses it is too */
+      this._uploaded = null;
+    }
+    const stride = Console.WIDTH;
+    const bands = [];
+    let start = -1;
+    for (let y = 0; y <= Console.HEIGHT; y += 1) {
+      const changed =
+        y < Console.HEIGHT &&
+        (!this._uploaded ||
+          !this._uploaded.subarray(y * stride, (y + 1) * stride).equals(pixels.subarray(y * stride, (y + 1) * stride)));
+      if (changed && start < 0) start = y;
+      else if (!changed && start >= 0) {
+        bands.push({ y: start, h: y - start });
+        start = -1;
+      }
+    }
+    /* X_PIXELS takes at most 64 rects: one band for the lot if a frame is */
+    /* that ragged (a game scrolling over the whole screen does). */
+    const rects = bands.length > 64
+      ? [{ y: bands[0].y, h: bands[bands.length - 1].y + bands[bands.length - 1].h - bands[0].y }]
+      : bands;
+    const uploads = rects.map((rect) => ({
+      x: 0,
+      y: rect.y,
+      w: Console.WIDTH,
+      h: rect.h,
+      pixels: pixels.subarray(rect.y * stride, (rect.y + rect.h) * stride)
+    }));
+    if (uploads.length) renderer.pixels(PIXMAP_ID, uploads);
+    this._uploaded = Buffer.from(pixels);
   }
 
   _countFrame() {
@@ -248,6 +435,22 @@ class ParkToPlay extends OnlineApp {
    */
   setVisible(on) {
     this._show(on);
+    return this;
+  }
+
+  /** 'library' (the launcher) or 'game' (a cartridge running). */
+  get mode() {
+    return this._mode;
+  }
+
+  /** The pad's buttons held right now. */
+  buttons() {
+    return this._pad.buttons();
+  }
+
+  /** Ends the game and goes back to the launcher. */
+  stop() {
+    this._leaveGame(false);
     return this;
   }
 
