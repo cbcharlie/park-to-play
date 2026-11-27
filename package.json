@@ -14,6 +14,7 @@
     "preview": "vite preview --host 0.0.0.0 --port 3000",
     "package": "npm run build && node tools/pack.mjs",
     "oap:build": "node oap/tools/build.mjs",
+    "oap:kit": "node oap/tools/kit.mjs",
     "oap:test": "node tools/smoke-oap.mjs",
     "oap:preview": "node oap/tools/preview.mjs",
     "icons": "node tools/make-icons.mjs",

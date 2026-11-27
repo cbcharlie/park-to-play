@@ -166,6 +166,10 @@ class ParkToPlay extends OnlineApp {
    */
   _onRendererReady(info) {
     this._area = info.area;
+    /* A renderer without a foreground gate (the idrive7-apps emulator, an
+     * older daemon) never sends X_STATE: shown is then in front, and waiting
+     * for a state that will not come would leave the screen dark. */
+    if (!info.caps.frontGate) this._inFront = true;
     const placement = theme.fit(info.area);
     logger.info(
       `renderer ${info.dialect} · area ${info.area.w}x${info.area.h} · ` +
@@ -236,6 +240,15 @@ class ParkToPlay extends OnlineApp {
    * shows it, which BMW already gates on the gear. `setParked(false)` is the
    * hook a vehicle-bus source drives once it exists.
    */
+  /**
+   * Shows or hides the screen without an HMI event: the emulator's kit shell
+   * (`kit/main.js`) opens the app itself, and the tests drive it this way.
+   */
+  setVisible(on) {
+    this._show(on);
+    return this;
+  }
+
   setParked(parked) {
     this._parked = Boolean(parked);
     if (this._visible) this._draw();

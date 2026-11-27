@@ -23,7 +23,11 @@ tree/                        what the Store stages under /var/opt/<id>/
   package.json               name, version, main, mguHmi, window settings
   rhmiData/application.json  app + entry point uuids, ID7 UI description
   rhmiData/uiDescriptions/ID7/  placeholder page and UI description
+kit/app.json                 the same app as the idrive7-apps kit reads it
+kit/main.js                  the emulator's entry point: boots src/app.js
+                             and shows its screen
 tools/build.mjs              manifest checks, then the source package
+tools/kit.mjs                stages kit/ + src/ as apps/<id>/ in a kit checkout
 tools/preview.mjs            offline rasteriser for the screenshot above
 ```
 
@@ -60,6 +64,38 @@ the HELLO does not ask for `proto=mgu-render/1`, if anything is sent before
 READY, if PLACE does not fit and centre the design, if SHOW/frames arrive
 before the tile is opened, if frames draw no panels or text, if the keepalive
 stops, or if a dropped socket is not rebuilt with PLACE and frames again.
+
+## Running it in the emulator
+
+[idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps) (MIT) has
+the community's app kit and an emulator: a browser page that draws through the
+car's own GPU draw engine (`kit/renderd/src/gfx.c` as WebAssembly) and stands
+in for the head unit with `kit/tools/hu-stub.js`. Its renderer daemon speaks
+the same `mgu-render/1` the app writes, so the wrapper runs there unmodified:
+
+```sh
+git clone --depth 1 https://github.com/cauliflowermossgrape/idrive7-apps.git
+node oap/tools/kit.mjs ../idrive7-apps      # writes apps/parktoplay_console/
+cd ../idrive7-apps
+node kit/tools/extract_sdk.js <your unit's x_call app.js>   # emu's build wants an oap-sdk
+node kit/tools/emu.js parktoplay_console    # http://localhost:8077
+```
+
+What `kit/` adds is only the shell: an `app.json` with one `canvas` screen
+(no chrome, as Doom's game screen) and a `main.js` that boots `src/app.js` and
+calls `setVisible(true)`, which is what a tap on the tile does on the car.
+`npm run oap:kit` copies it with the modules of `src/`, flat, because the kit's
+`build.py` installs `main.js` as `javascript/app.js` and packs subfolders.
+
+Two things in `src/` exist for that emulator and are right for the car too:
+`render.js` accepts the socket name the emulator passes
+(`MGU_RENDERD_SOCKET`) as well as `MGU_RENDER_SOCKET`, and a renderer that
+reports no foreground gate (the emulator's) is taken as in front once shown,
+so nothing waits for an `X_STATE` that will never come.
+
+The app's `renderer` setting is `software` there so the kit's own renderer
+client stays off the socket: Park To Play is the only client, exactly as on
+the car, where it writes to the Store's `mgu-render`.
 
 ## What is fixed for the car
 
@@ -110,7 +146,7 @@ Found by checking the code against `docs/PUBLISHING.md` and
   app) and set `ROOT_STATE` in `src/app.js` to the state it defines.
 - **The screen is not interactive.** No input events are read; Continue, Add a
   cartridge and the cartridge rows are drawn, not wired.
-- **No emulator yet.** The NES core is in the browser build. Porting it means
+- **No NES core in the head-unit app.** The NES core is in the browser build. Porting it means
   a frame path that fills a pixmap instead of a canvas and an audio sink for
   the OAP runtime.
 - **The parked interlock is inherited, not read.** The app is only painted in

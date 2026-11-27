@@ -65,6 +65,9 @@ const PIXMAP_INDEX8 = 3;
 
 const DEFAULT_SOCKETS = [
   process.env.MGU_RENDER_SOCKET,
+  /* The idrive7-apps emulator and its preview stub hand the app a daemon on
+   * this name instead (`kit/tools/emu.js`), speaking the same protocol. */
+  process.env.MGU_RENDERD_SOCKET,
   "/run/mgu-render/render.sock",
   "/run/mgu-renderd/renderd.sock"
 ].filter(Boolean);
