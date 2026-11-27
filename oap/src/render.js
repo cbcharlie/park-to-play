@@ -179,15 +179,23 @@ class Renderer extends EventEmitter {
     this._closed = false;
     this._refused = [];
     this._attempt = 0;
+    this._nativeInfo = null;
+    this._readyEmitted = false;
+    this._readyTimer = null;
+    this._retryTimer = null;
+    this._retryDelay = opts.retryDelay == null ? 3000 : opts.retryDelay;
   }
 
   connect() {
-    if (this._connected || this._closed) return this;
+    if (this._closed) return this;
+    if (this._connected) return this;
     const target = this.sockets[this._attempt];
     if (!target) {
       const error = new Error(`no renderer on ${this.sockets.join(", ")}`);
       this.log(`connect failed: ${error.message}`);
       this.emit("unavailable", error);
+      /* A renderer may be installed or restarted later: keep looking, slowly. */
+      this._scheduleRetry();
       return this;
     }
 
@@ -198,7 +206,10 @@ class Renderer extends EventEmitter {
       settled = true;
       this._socket = socket;
       this._connected = true;
+      this._nativeInfo = null;
+      this._readyEmitted = false;
       this.log(`renderer connected on ${target}`);
+      socket.setNoDelay && socket.setNoDelay(true);
       this._hello();
       this.emit("connect", target);
     });
@@ -206,6 +217,7 @@ class Renderer extends EventEmitter {
     socket.on("data", (chunk) => this._onData(chunk));
     socket.on("error", (error) => {
       if (!settled) {
+        /* This path has no renderer: try the next one at once. */
         this._refused.push(`${target}: ${error.message}`);
         this._attempt += 1;
         this.connect();
@@ -218,10 +230,27 @@ class Renderer extends EventEmitter {
       const wasConnected = this._connected;
       this._connected = false;
       this._socket = null;
-      if (wasConnected && !this._closed) this.emit("disconnect");
+      clearTimeout(this._readyTimer);
+      this._readyTimer = null;
+      if (this._closed) return;
+      if (wasConnected) {
+        this.log("renderer closed the connection");
+        this.emit("disconnect");
+      }
+      this._attempt = 0;
+      this._scheduleRetry();
     });
 
     return this;
+  }
+
+  _scheduleRetry() {
+    if (this._closed || this._retryTimer) return;
+    this._retryTimer = setTimeout(() => {
+      this._retryTimer = null;
+      this.connect();
+    }, this._retryDelay);
+    if (this._retryTimer.unref) this._retryTimer.unref();
   }
 
   get connected() {
@@ -259,24 +288,18 @@ class Renderer extends EventEmitter {
     return this;
   }
 
+  /** `device = logical * scale + (ox, oy)`: 4 ints, 3 floats, 28 bytes. */
   place(x, y, w, h, scale, ox, oy) {
-    const body = Buffer.alloc(24);
+    const body = Buffer.alloc(28);
     body.writeInt32LE(Math.round(x), 0);
     body.writeInt32LE(Math.round(y), 4);
     body.writeInt32LE(Math.round(w), 8);
     body.writeInt32LE(Math.round(h), 12);
     body.writeFloatLE(scale == null ? 1 : scale, 16);
     body.writeFloatLE(ox || 0, 20);
-    /* The protocol has one more float: the y offset. PLACE is 24 bytes for
-     * x, y, w, h and 12 for scale, ox, oy, so this is sent as two writes. */
-    this._send(TYPE.PLACE, Buffer.concat([body, this._float(oy || 0)]));
+    body.writeFloatLE(oy || 0, 24);
+    this._send(TYPE.PLACE, body);
     return this;
-  }
-
-  _float(value) {
-    const word = Buffer.alloc(4);
-    word.writeFloatLE(value, 0);
-    return word;
   }
 
   show(on) {
@@ -286,6 +309,16 @@ class Renderer extends EventEmitter {
 
   grab(on) {
     this._send(TYPE.X_GRAB, this._u32(on ? 1 : 0));
+    return this;
+  }
+
+  /**
+   * Says the app is alive without a frame. A shown app silent for 3 s is taken
+   * for hung and hidden; GRAB as it stands changes nothing and asks for no
+   * input (PROTOCOL.md, "Framing").
+   */
+  alive() {
+    this._send(TYPE.X_GRAB, this._u32(0));
     return this;
   }
 
@@ -358,21 +391,32 @@ class Renderer extends EventEmitter {
       if (this._buffer.length < 8 + length) return;
       const payload = this._buffer.subarray(8, 8 + length);
       this._buffer = this._buffer.subarray(8 + length);
-      this._dispatch(type, payload);
+      try {
+        this._dispatch(type, payload);
+      } catch (error) {
+        /* A bad payload must not take the app down with it. */
+        this.log(`bad message ${type}: ${error && error.message}`);
+      }
     }
   }
 
   _dispatch(type, payload) {
     switch (type) {
       case TYPE.X_READY: {
+        /* mgu-render answers X_READY first, then READY (PROTOCOL.md, "Native
+         * dialect"): the app is told ready once, on READY, so nothing is sent
+         * into a half-open handshake and a reconnect re-sends everything. */
+        if (payload.length < 52) {
+          this.log(`short X_READY (${payload.length} bytes); ignored`);
+          return;
+        }
         this._dialect = "native";
         const version = payload.readUInt32LE(0);
         const modes = payload.readUInt32LE(4);
         const caps = payload.readUInt32LE(8);
         const embed = [0, 1, 2, 3].map((i) => payload.readInt32LE(12 + (i * 4)));
         const area = [0, 1, 2, 3].map((i) => payload.readInt32LE(28 + (i * 4)));
-        const largestPixmap = payload.length >= 48 ? payload.readUInt32LE(44) : 0;
-        this.emit("ready", {
+        this._nativeInfo = {
           dialect: "native",
           version,
           modes: { layer: Boolean(modes & 1), embed: Boolean(modes & 2) },
@@ -386,34 +430,49 @@ class Renderer extends EventEmitter {
           },
           embed: { x: embed[0], y: embed[1], w: embed[2], h: embed[3] },
           area: { x: area[0], y: area[1], w: area[2], h: area[3] },
-          largestPixmap
-        });
+          largestPixmap: payload.readUInt32LE(44)
+        };
+        /* READY should follow at once; if it does not, the data is good enough. */
+        clearTimeout(this._readyTimer);
+        this._readyTimer = setTimeout(() => this._emitReady(), 1000);
+        if (this._readyTimer.unref) this._readyTimer.unref();
         return;
       }
       case TYPE.READY: {
-        this._dialect = this._dialect === "native" ? "native" : "legacy";
-        const version = payload.readUInt32LE(0);
-        const width = payload.readUInt32LE(4);
-        const height = payload.readUInt32LE(8);
-        const touch = payload.length >= 16 ? payload.readUInt32LE(12) : 0;
-        /* An older renderer answers READY alone (no X_READY): legacy only. */
-        if (this._dialect !== "native") {
-          this.emit("ready", {
-            dialect: "legacy",
-            version,
-            modes: { layer: true, embed: false },
-            caps: { touch: Boolean(touch) },
-            area: { x: 0, y: 0, w: width, h: height },
-            embed: { x: 0, y: 0, w: 0, h: 0 },
-            largestPixmap: 0
-          });
+        if (payload.length < 12) {
+          this.log(`short READY (${payload.length} bytes); ignored`);
+          return;
         }
+        clearTimeout(this._readyTimer);
+        this._readyTimer = null;
+        if (this._nativeInfo) {
+          this._emitReady(this._nativeInfo);
+          return;
+        }
+        /* An older renderer answers READY alone: legacy dialect only. */
+        this._dialect = "legacy";
+        this._emitReady({
+          dialect: "legacy",
+          version: payload.readUInt32LE(0),
+          modes: { layer: true, embed: false },
+          caps: { touch: Boolean(payload.length >= 16 && payload.readUInt32LE(12)) },
+          area: { x: 0, y: 0, w: payload.readUInt32LE(4), h: payload.readUInt32LE(8) },
+          embed: { x: 0, y: 0, w: 0, h: 0 },
+          largestPixmap: 0
+        });
         return;
       }
       case TYPE.TICK:
         this.emit("tick", {
           frame: payload.length >= 4 ? payload.readUInt32LE(0) : 0,
           ms: payload.length >= 8 ? payload.readUInt32LE(4) : 0
+        });
+        return;
+      case TYPE.STATS:
+        this.emit("stats", {
+          fps: payload.length >= 4 ? payload.readUInt32LE(0) : 0,
+          averageUs: payload.length >= 8 ? payload.readUInt32LE(4) : 0,
+          maximumUs: payload.length >= 12 ? payload.readUInt32LE(8) : 0
         });
         return;
       case TYPE.ERROR: {
@@ -444,8 +503,20 @@ class Renderer extends EventEmitter {
     }
   }
 
+  _emitReady(info) {
+    if (this._readyEmitted) return;
+    const ready = info || this._nativeInfo;
+    if (!ready) return;
+    this._readyEmitted = true;
+    this.emit("ready", ready);
+  }
+
   close() {
     this._closed = true;
+    clearTimeout(this._readyTimer);
+    clearTimeout(this._retryTimer);
+    this._readyTimer = null;
+    this._retryTimer = null;
     const socket = this._socket;
     this._socket = null;
     this._connected = false;

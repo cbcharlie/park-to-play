@@ -5,8 +5,10 @@
   "tree": "tree",
   "modules": [
     "src/app.js",
-    "src/screen.js",
+    "src/sdk.js",
+    "src/online_app_fallback.js",
     "src/render.js",
+    "src/screen.js",
     "src/font.js",
     "src/theme.js"
   ],

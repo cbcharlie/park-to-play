@@ -49,22 +49,65 @@ length-prefixed messages, a native HELLO carrying the app id, then `X_MODE`,
 sends. Text uses the atlas built in `src/font.js`, because op 11 needs one and
 nothing supplies it.
 
-`npm run oap:test` runs the client against a fake socket that answers HELLO,
-sends a TICK back and decodes the frame: it fails if the HELLO does not ask for
-`proto=mgu-render/1`, if PLACE or ATLAS are malformed, or if the frame draws no
-panels or no text.
+The design is laid out for 1440×540; whatever area the renderer reports is
+fitted and centred with PLACE's `scale`, `ox` and `oy`, so a smaller app area
+or an embed box letterboxes instead of cropping.
 
-## What is not done
+`npm run oap:test` imports the app itself and drives it against a fake daemon:
+the daemon answers HELLO with X_READY **then** READY (the order mgu-render
+uses), sends TICKs, reports X_STATE, then drops the socket. The test fails if
+the HELLO does not ask for `proto=mgu-render/1`, if anything is sent before
+READY, if PLACE does not fit and centre the design, if SHOW/frames arrive
+before the tile is opened, if frames draw no panels or text, if the keepalive
+stops, or if a dropped socket is not rebuilt with PLACE and frames again.
+
+## What is fixed for the car
+
+Found by checking the code against `docs/PUBLISHING.md` and
+`native/mgu-render/PROTOCOL.md`, and fixed here:
+
+- **The module list was incomplete.** The linker resolves an app module as
+  `./<file name>` and refuses anything it cannot resolve, so `src/sdk.js` and
+  `src/online_app_fallback.js` missing from `mgu-app.json` would have failed the
+  install on the car. `npm run oap:build` now checks require names against the
+  module list, which is what would have caught it.
+- **The handshake was early.** mgu-render answers X_READY first and READY
+  second; the app now sends X_MODE, PLACE, ATLAS, FPS and SHOW only after
+  READY, and sends them again after a reconnect.
+- **No reconnect.** A renderer restart left the app dark. It now retries every
+  3 s, starting again from the first socket path.
+- **No SOME/IP manifest.** The tile is registered through
+  `RemoteHmiApplication` and `EntryPointManager`; `tree/manifest.json` declares
+  them and `oapAppSettings.someipManifest` points at it. `permissions.json` and
+  `npm-shrinkwrap.json` travel with it, as in the Store's own app.
+- **No strings or icon for the tile.** `variantGroups/Common/texts/en_GB.json`
+  now carries `SID_PARKTOPLAY_TITLE` and the images folder the entry point's
+  icon, so the tile has a label and a picture.
+- **Entry point mapped to state `0`.** `mapEntryState` takes the tile's uuid and
+  a state name; it now uses the uuid from `application.json` and the state
+  `ST_ParkToPlay_Main`.
+- **Letterboxing, keepalive, short messages.** The design is fitted to the
+  reported area; a visible app sends GRAB once every 1.5 s without a tick, so
+  the 3 s silence rule cannot hide it; malformed payloads are logged instead of
+  throwing, and an uncaught exception is logged before the process dies.
+- **Node 8.** The car parses these modules with Node 8.16; `npm run oap:build`
+  now parses every module with `--target=node8` and fails on anything newer.
+
+## What still blocks a first test
 
 - **No hardware verification.** There is no head unit, no `oap-sdk` (it is not
   on npm) and no `mgu-render` daemon in this project's environment. The client
   was tested against the fake socket in `tools/smoke-oap.mjs`, not against a
   car.
-- **The HMI description is a placeholder.** BMW does not publish the widget
-  schema, so `tree/rhmiData/uiDescriptions/ID7/application.xml` and
-  `uiDescription.json` exist only so the ID7 UI description resolves. The app
-  paints itself, but the tile may not appear until those files are generated
-  from a real head unit.
+- **The HMI description is a placeholder, and this is the real blocker.** BMW
+  does not publish the widget schema, so
+  `tree/rhmiData/uiDescriptions/ID7/application.xml` and `uiDescription.json`
+  exist only so the ID7 UI description resolves — and they define no state
+  called `ST_ParkToPlay_Main`, so `mapEntryState` will be refused and the tile
+  will open nothing. The Store's own app ships 50 KB of generated XML and a
+  120 KB UI description for the same job; they cannot be written blind. Generate
+  a page from a head unit (the Store's `tools/gen_rhmi.js` does this for its own
+  app) and set `ROOT_STATE` in `src/app.js` to the state it defines.
 - **The screen is not interactive.** No input events are read; Continue, Add a
   cartridge and the cartridge rows are drawn, not wired.
 - **No emulator yet.** The NES core is in the browser build. Porting it means

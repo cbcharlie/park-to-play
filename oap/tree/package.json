@@ -13,11 +13,15 @@
     "latencyClass": "FOREGROUND",
     "loggingId": "PRKP",
     "userLoginRequired": false,
-    "backgroundPriority": 150
+    "backgroundPriority": 150,
+    "someipManifest": "manifest.json"
   },
   "files": [
     "javascript",
     "rhmiData",
+    "manifest.json",
+    "permissions.json",
+    "npm-shrinkwrap.json",
     "package.json"
   ],
   "engines": {

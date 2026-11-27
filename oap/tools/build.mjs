@@ -5,11 +5,18 @@
  * stick or a catalog. The repo-tree layout in `mgu-repo.json` needs no
  * package: the car builds from the folder.
  *
- * What the checks cover: the ids and versions in `mgu-app.json`,
- * `tree/package.json` and `rhmiData/application.json` agree; every module
- * named in `mgu-app.json` exists; every `require` in those modules is one of
- * `./file`, an oap-sdk name listed in `sdk`, or a Node builtin — the three
- * things the linker resolves (`docs/PUBLISHING.md`, "Source packages").
+ * These are the rules `tools/oap_link.js` enforces on the head unit
+ * (MGU Store `docs/PUBLISHING.md`), plus the tree files the HMI needs:
+ *
+ * - ids and versions agree across `mgu-app.json`, `tree/package.json` and
+ *   `tree/rhmiData/application.json`;
+ * - every module in `mgu-app.json` exists and parses as the car's Node 8;
+ * - a module requires another app module as `./<file name>` where the file
+ *   name is one of `modules` — not `./src/x.js`, and not a file left out of
+ *   the list, which is the failure that bites hardest (it stops the install);
+ * - every other require is an `sdk` name or a Node builtin;
+ * - the tree's `main`, SOME/IP manifest, UI description, entry-point icon
+ *   and en_GB strings exist.
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -24,12 +31,13 @@ const root = path.resolve(oap, "..");
 
 const problems = [];
 const note = (message) => problems.push(message);
+const rel = (file) => path.relative(root, file);
 
 function readJson(file) {
   try {
     return JSON.parse(fs.readFileSync(file, "utf8"));
   } catch (error) {
-    note(`${path.relative(root, file)}: ${error.message}`);
+    note(`${rel(file)}: ${error.message}`);
     return null;
   }
 }
@@ -37,50 +45,163 @@ function readJson(file) {
 const manifest = readJson(path.join(oap, "mgu-app.json"));
 const treePkg = readJson(path.join(oap, "tree", "package.json"));
 const application = readJson(path.join(oap, "tree", "rhmiData", "application.json"));
+const treeDir = path.join(oap, "tree");
 
 if (manifest && treePkg && application) {
   const id = manifest.id;
+  const version = manifest.version;
+  const app = application.application || {};
+
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id || "")) note(`id ${id} is not a valid app id`);
+  if (!/^\d+\.\d+\.\d+$/.test(version || "")) note(`version ${version} is not x.y.z`);
   if (treePkg.name !== id) note(`tree/package.json name ${treePkg.name} is not ${id}`);
-  if (application.application.name !== id) {
-    note(`rhmiData/application.json name ${application.application.name} is not ${id}`);
-  }
-  if (treePkg.version !== manifest.version) {
-    note(`tree/package.json version ${treePkg.version} is not ${manifest.version}`);
-  }
-  if (application.application.version !== manifest.version) {
-    note(`rhmiData/application.json version ${application.application.version} is not ${manifest.version}`);
-  }
+  if (app.name !== id) note(`rhmiData/application.json name ${app.name} is not ${id}`);
+  if (treePkg.version !== version) note(`tree/package.json version ${treePkg.version} is not ${version}`);
+  if (app.version !== version) note(`rhmiData/application.json version ${app.version} is not ${version}`);
 
-  if (!Array.isArray(manifest.modules) || manifest.modules.length === 0) {
-    note("mgu-app.json lists no modules");
-  } else if (!manifest.modules.every((rel) => fs.existsSync(path.join(oap, rel)))) {
-    for (const rel of manifest.modules) {
-      if (!fs.existsSync(path.join(oap, rel))) note(`missing module ${rel}`);
+  /* ---- modules ---- */
+
+  const modules = Array.isArray(manifest.modules) ? manifest.modules : [];
+  const basenames = new Set();
+  if (!modules.length) note("mgu-app.json lists no modules");
+  for (const file of modules) {
+    if (!fs.existsSync(path.join(oap, file))) {
+      note(`missing module ${file}`);
+      continue;
     }
+    const base = path.posix.basename(file);
+    if (basenames.has(base)) {
+      note(`${file}: two modules share the file name ${base}; modules are linked by file name`);
+    }
+    basenames.add(base);
   }
+  const moduleNames = new Set([...basenames].map((base) => `./${base}`));
 
-  if (!treePkg.main) note("tree/package.json has no main");
+  /* ---- requires ---- */
 
-  /* Every module may require only './file', the listed sdk names, or a builtin. */
   const builtin = new Set(builtinModules.flatMap((name) => [name, `node:${name}`]));
-  for (const rel of manifest.modules || []) {
-    const file = path.join(oap, rel);
-    if (!fs.existsSync(file)) continue;
-    const source = fs.readFileSync(file, "utf8");
+  const sdkNames = new Set(Array.isArray(manifest.sdk) ? manifest.sdk : []);
+  if (!sdkNames.size) note("mgu-app.json lists no sdk modules");
+  const requiredSdk = new Set();
+
+  for (const file of modules) {
+    const full = path.join(oap, file);
+    if (!fs.existsSync(full)) continue;
+    const source = fs.readFileSync(full, "utf8");
+    /* The linker reads require('name') literally (tools/oap_link.js). */
     const pattern = /require\(\s*['"]([^'"]+)['"]\s*\)/g;
     let match = pattern.exec(source);
     while (match) {
       const request = match[1];
-      const local = request.startsWith("./") || request.startsWith("../");
-      if (!local && !manifest.sdk.includes(request) && !builtin.has(request)) {
-        note(`${rel} requires ${request}, which is neither a local module, an sdk module nor a builtin`);
+      if (request.startsWith("./") || request.startsWith("../")) {
+        if (!moduleNames.has(request)) {
+          note(
+            `${file} requires "${request}", which is not one of mgu-app.json's modules ` +
+              `(app modules are linked as "./<file name>"; add ${file.slice(0, file.lastIndexOf("/") + 1)}${request.replace(/^\.\//, "")} to modules)`
+          );
+        }
+      } else if (sdkNames.has(request)) {
+        requiredSdk.add(request);
+      } else if (!builtin.has(request)) {
+        note(`${file} requires "${request}": not an app module, a Node builtin or an sdk name in mgu-app.json`);
       }
       match = pattern.exec(source);
     }
   }
+  for (const name of sdkNames) {
+    if (!requiredSdk.has(name)) note(`sdk names ${name}, which no module requires`);
+  }
 
-  if (!treePkg.mguHmi || !treePkg.mguHmi.includes("ID7")) {
+  /* ---- the staged tree ---- */
+
+  const main = typeof treePkg.main === "string" ? path.posix.normalize(treePkg.main) : "";
+  if (!main) note("tree/package.json has no main");
+  else if (main !== "javascript/app.js" && !fs.existsSync(path.join(treeDir, main))) {
+    /* The linker supplies a donor entry point there and loads javascript/app.js. */
+    if (!/^javascript\/[A-Za-z0-9_.-]+\.js$/.test(main)) {
+      note(`tree/package.json main ${main} is neither javascript/app.js nor javascript/<file>.js`);
+    }
+  }
+  if (fs.existsSync(path.join(treeDir, "javascript", "app.js"))) {
+    note("tree/javascript/app.js exists; the head unit writes it (the source package must not ship it)");
+  }
+  if (!Array.isArray(treePkg.mguHmi) || treePkg.mguHmi.indexOf("ID7") < 0) {
     note("tree/package.json does not declare mguHmi ID7");
+  }
+
+  const settings = treePkg.oapAppSettings || {};
+  if (!settings.someipManifest) {
+    note("tree/package.json oapAppSettings has no someipManifest, so the app registers no SOME/IP interfaces");
+  } else if (!fs.existsSync(path.join(treeDir, settings.someipManifest))) {
+    note(`tree/${settings.someipManifest} is missing`);
+  } else {
+    const someip = readJson(path.join(treeDir, settings.someipManifest));
+    const proxies = (someip && someip.proxies) || {};
+    const needed = [
+      "de.bmw.infotainment.hmi.remote.RemoteHmiApplication",
+      "de.bmw.infotainment.hmi.entrypoint.EntryPointManager"
+    ];
+    for (const name of needed) {
+      if (!proxies[name]) note(`tree/${settings.someipManifest} lacks the proxy ${name}, which the entry point needs`);
+    }
+  }
+
+  const uis = app.uiDescriptions || [];
+  if (!uis.length) note("rhmiData/application.json lists no uiDescriptions");
+  for (const ui of uis) {
+    for (const key of ["applicationFilePath", "uiDescriptionFilePath"]) {
+      const file = ui[key] && path.join(treeDir, "rhmiData", ui[key]);
+      if (!file || !fs.existsSync(file)) note(`rhmiData/application.json ${key} ${ui[key]} does not exist`);
+    }
+  }
+
+  const entry = (app.entryPoints || [])[0];
+  if (!entry) {
+    note("rhmiData/application.json has no entryPoints: the Store's tile comes from here");
+  } else {
+    if (!/^[0-9a-f-]{36}$/.test(entry.uuid || "")) note(`entry point uuid ${entry.uuid} is not a uuid`);
+    if (!entry.textId) note("the entry point has no textId");
+    const groups = app.variantGroups || [];
+    let foundText = false;
+    let foundIcon = false;
+    for (const group of groups) {
+      const language = app.defaultLanguage || "en_GB";
+      const texts = group.stringsPath && path.join(treeDir, "rhmiData", group.stringsPath, `${language}.json`);
+      if (texts && fs.existsSync(texts)) {
+        const table = readJson(texts) || {};
+        if (entry.textId && table[entry.textId]) foundText = true;
+        else note(`${rel(texts)} has no ${entry.textId} for the tile's label`);
+      }
+      const icon = group.resourcesPath && path.join(treeDir, "rhmiData", group.resourcesPath, entry.icon || "");
+      if (entry.icon && icon && fs.existsSync(icon)) {
+        foundIcon = true;
+        if (fs.statSync(icon).size > 128 * 1024) note(`${rel(icon)} is over the 128 KiB icon limit`);
+      }
+    }
+    if (!foundText) note(`no ${app.defaultLanguage || "en_GB"} strings file for the entry point`);
+    if (entry.icon && !foundIcon) note(`the entry point icon ${entry.icon} is not in any variantGroup's images folder`);
+  }
+}
+
+/* ---- the car runs Node 8.16: parse every module as that ---- */
+
+if (manifest && Array.isArray(manifest.modules)) {
+  let esbuild = null;
+  try {
+    esbuild = await import("esbuild");
+  } catch {
+    console.warn("esbuild is not installed; skipping the Node 8 syntax check");
+  }
+  if (esbuild) {
+    for (const file of manifest.modules) {
+      const full = path.join(oap, file);
+      if (!fs.existsSync(full)) continue;
+      try {
+        esbuild.transformSync(fs.readFileSync(full, "utf8"), { loader: "js", target: "node8" });
+      } catch (error) {
+        note(`${file} does not parse as Node 8: ${(error.message || "").split("\n")[0]}`);
+      }
+    }
   }
 }
 
@@ -94,21 +215,21 @@ if (problems.length) {
 const files = [];
 const walk = (dir, base) => {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-    const rel = path.posix.join(base, entry.name);
+    const relPath = path.posix.join(base, entry.name);
     const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) walk(full, rel);
-    else files.push(rel);
+    if (entry.isDirectory()) walk(full, relPath);
+    else files.push(relPath);
   }
 };
 walk(oap, "");
 
-const entries = files.map((rel) => ({
-  name: path.posix.join("oap", rel),
-  data: fs.readFileSync(path.join(oap, rel)),
+const entries = files.map((file) => ({
+  name: path.posix.join("oap", file),
+  data: fs.readFileSync(path.join(oap, file)),
   mode: 0o644
 }));
-/* A source package is the app's folder with its mgu-app.json, packed as is. */
 
+/* A source package is the app's folder with its mgu-app.json, packed as is. */
 const outDir = path.join(root, "dist", "store");
 fs.mkdirSync(outDir, { recursive: true });
 const name = `${manifest.id}@${manifest.version}.src.tgz`;
@@ -118,7 +239,7 @@ fs.writeFileSync(path.join(outDir, name), bytes);
 const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
 console.log(
   [
-    `oap source package ok: ${manifest.id}@${manifest.version} (${manifest.modules.length} modules)`,
+    `oap source package ok: ${manifest.id}@${manifest.version} (${manifest.modules.length} modules, ${files.length + 1} files)`,
     `wrote dist/store/${name} — ${(bytes.length / 1024).toFixed(0)} KB, sha256 ${sha256}`,
     "the head unit builds it from mgu-repo.json; this archive is for a USB stick or a catalog"
   ].join("\n")
