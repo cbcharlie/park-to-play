@@ -15,6 +15,11 @@
  *   knob, either way     START one way, SELECT the other
  *   tap on the screen    A (native TOUCH, where the renderer routes touch)
  *
+ * The app also hears the same events as intents — `onNavigate` for a tilt,
+ * `onKnob` for a turn, `onPress` and `onLongPress` for the button — because
+ * the library browses with them (oap/src/app.js). They go out whether or not
+ * a game is running; the app decides what they mean.
+ *
  * Anything held is released after two seconds without controller data: the
  * gate can go away under a held direction (the app hidden, the HMI taking the
  * controller back) and a stuck direction is worse than a dropped one.
@@ -37,7 +42,7 @@ const DEFLECTION = {
 };
 
 class Pad {
-  /** options: { nes, log, now, onPress(button) } */
+  /** options: { nes, log, now, onPress, onNavigate, onKnob, onLongPress } */
   constructor(options) {
     const opts = options || {};
     this.nes = opts.nes || null;
@@ -45,6 +50,13 @@ class Pad {
     this.now = opts.now || Date.now;
     /* Called on a press (A or B) and on a tap: the app starts a game with it. */
     this.onPress = opts.onPress || null;
+    /* Called on a tilt: 'UP' | 'DOWN' | 'LEFT' | 'RIGHT'. */
+    this.onNavigate = opts.onNavigate || null;
+    /* Called on a knob turn: +1 clockwise, -1 anticlockwise. */
+    this.onKnob = opts.onKnob || null;
+    /* Called once for each long press of the controller. */
+    this.onLongPress = opts.onLongPress || null;
+    this._longFired = false;
     this.seq = -1;
     this.knob = null;
     this.direction = null;
@@ -70,7 +82,9 @@ class Pad {
 
     if (this.knob !== null && knob !== this.knob) {
       const steps = (knob - this.knob) & 0xffff;
-      this.pulse(steps > 0x7fff ? 'SELECT' : 'START');
+      const forward = steps <= 0x7fff;
+      this.pulse(forward ? 'START' : 'SELECT');
+      if (this.onKnob) this.onKnob(forward ? 1 : -1);
     }
     this.knob = knob;
 
@@ -78,17 +92,29 @@ class Pad {
     if (direction !== this.direction) {
       if (this.direction) this.hold(this.direction, false);
       this.direction = direction;
-      if (direction) this.hold(direction, true);
+      if (direction) {
+        this.hold(direction, true);
+        if (this.onNavigate) this.onNavigate(direction);
+      }
     }
 
     if (press === 1) {
       /* A alone, B with a direction: a pad with two buttons and one of them
        * has to be reachable while a direction is held. */
       const button = direction ? 'B' : 'A';
+      this._longFired = false;
       this.pulse(button);
       if (this.onPress) this.onPress(button);
     } else if (press === 2) {
+      /* The car repeats a held long press with a fresh sequence number: the
+       * app hears one long press, not one a tick. */
+      if (!this._longFired) {
+        this._longFired = true;
+        if (this.onLongPress) this.onLongPress();
+      }
       this.pulse('START', LONG_PULSE_MS);
+    } else {
+      this._longFired = false;
     }
   }
 
@@ -140,6 +166,7 @@ class Pad {
     for (let i = 0; i < names.length; i += 1) this.hold(names[i], false);
     this.direction = null;
     this.knob = null;
+    this._longFired = false;
     return this;
   }
 

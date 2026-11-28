@@ -22,7 +22,9 @@ It is a **working prototype**, not a head-unit binary: the store front, cartridg
 - **Parked-only gameplay** — frames are refused unless the transmission reads **P**; shifting out of Park pauses instantly, mutes audio and covers the screen.
 - **Responsive shell** — two-column player on wide, short head-unit screens; on-screen pad on touch devices; visible focus rings and reduced-motion support.
 - **Installable and packageable** — a web app manifest with an offline shell, plus `npm run package` for an MGU Store release package (`parktoplay_console_web@<version>.tgz`), its `mgu-store.json` metadata and icon.
-- **Head-unit app** — [`oap/`](oap/) is a real OAP service that installs through the Store's repo-tree layout, paints the console itself through `mgu-render` ([screenshot](artifacts/oap-wrapper.png)) and **plays a cartridge on the car**: the NES core is ported there, with the iDrive controller driving it and every frame uploaded as a pixmap. Silent, for now — see [the head-unit app](#the-head-unit-app-oap-wrapper).
+- **Head-unit app** — [`oap/`](oap/) is a real OAP service that installs through the Store's repo-tree layout, paints the console itself through `mgu-render` ([screenshot](artifacts/oap-wrapper.png)) and **plays a cartridge on the car**: the NES core is ported there, with the iDrive controller driving it and every frame uploaded as a pixmap.
+- **A library you drive from the controller** — on the car the launcher is a real browser: tilt or turn the knob to scroll the cartridges, hold the controller to open an on-screen keyboard, and search filters the list as it is typed ([screenshot](artifacts/oap-search.png)). A press starts the picked cartridge.
+- **Sound on the car** — the APU's samples are streamed as 44.1 kHz stereo PCM to the unit's audio output: `aplay`, GStreamer or PulseAudio when one is installed, a raw PCM FIFO for a native bridge, or nothing. The screen says `SOUND` or `NO SOUND` rather than pretending, and the bundled demo cartridge has an engine note so a fresh install has something to hear.
 - **Safety and storage settings** — interlock state, controller mapping, volume, scanlines, cartridge storage locations.
 
 ## Quick start
@@ -88,12 +90,13 @@ If you only want the browser app, `npm run build` plus any HTTPS host is all you
 - **Repo-tree layout.** `mgu-repo.json` at the repository root points the Store at `oap/`, whose `mgu-app.json` names its modules, the staged tree (`oap/tree/`) and the SDK. Add the repository as a source and pick the tag or branch — no release asset is involved. `npm run oap:build` validates the same manifests and, if you want a file to carry on a USB stick, writes `dist/store/parktoplay_console@<version>.tgz`.
 - **Drawing.** `oap/src/render.js` speaks `mgu-render/1` directly: length-prefixed messages over `/run/mgu-render/render.sock`, a native HELLO, then frame buffers of draw ops. `oap/src/screen.js` composes the launcher — top bar, hero, cartridge rows, footer — and `oap/src/font.js` carries a self-authored 5×7 glyph atlas, because the protocol draws text from atlases and ships none.
 - **Lifecycle.** `oap/src/app.js` extends `OnlineApp`, registers the tile's entry point on `initialized`, connects the renderer, fits the 1440×540 design into whatever app area the daemon reports, and draws on every TICK at 30 fps — 60 while a game runs. It waits for READY before sending anything, re-sends everything after a reconnect, keeps the 3-second silence rule from hiding the app, and falls back to a stand-in when `oap-sdk` is absent (`oap/src/online_app_fallback.js`), so the code runs on a desktop for review.
-- **It plays.** `oap/src/nes.js` is jsnes itself, vendored as one CommonJS file for the car's Node 8 (`npm run oap:vendor`); a frame becomes an INDEX8 pixmap (`X_PIXMAP` + `X_PALETTE`) with only the changed rows sent as `X_PIXELS`, and `oap/src/pad.js` turns the iDrive controller — tilt, press, knob, touch — into NES buttons. `oap/src/roms.js` finds `.nes` files in `PARKTOPLAY_ROMS`, the staged `roms/` folder or the USB stick, and `tree/roms/parked-proto.nes` ships, so a fresh install has something to play. Audio is the one part not ported: the APU's samples are dropped, because `mgu-render` carries a picture and no audio stream.
+- **It plays.** `oap/src/nes.js` is jsnes itself, vendored as one CommonJS file for the car's Node 8 (`npm run oap:vendor`); a frame becomes an INDEX8 pixmap (`X_PIXMAP` + `X_PALETTE`) with only the changed rows sent as `X_PIXELS`, and `oap/src/pad.js` turns the iDrive controller — tilt, press, knob, touch — into NES buttons. `oap/src/roms.js` finds `.nes` files in `PARKTOPLAY_ROMS`, the staged `roms/` folder or the USB stick, and `tree/roms/parked-proto.nes` ships, so a fresh install has something to play. `oap/src/audio.js` turns the APU's samples into 44.1 kHz stereo PCM and hands them to the unit's audio output — `aplay`, `gst-launch-1.0` or `paplay` when one is installed, `PARKTOPLAY_AUDIO=pcm:/path` for a FIFO a native bridge reads, or `off`; with no output the game is silent and the screen says `NO SOUND`.
+- **The library.** `oap/src/library.js` holds the rows, the filter and the keyboard: tilt or the knob moves the pick, a long press opens the search grid, a press types the focused key (`DEL`, `CLEAR` and `DONE` are in the grid), and every word of the query has to appear in a cartridge's title or path. `oap/src/screen.js` draws the rows, the picked cartridge's size, mapper and file, and the keyboard the same events drive.
 - **Parked interlock.** The screen is only ever painted in front while the car's HMI shows the app, and BMW already gates that on the gear; `setParked(false)` is the hook a vehicle-bus source drives once one exists.
 
 **Installing it on the car.** Add `cbcharlie/park-to-play` as a source and pick **Releases** (the Store reads the `catalog` release and lists the head-unit app), or the branch or a tag — that is the Store's *repo-tree* layout. Either way the head unit links the modules against the oap-sdk of its own donor app. The browser download on the version release is not an installable app; see [Packaging for the MGU Store](#packaging-for-the-mgu-store). Step by step in [`oap/README.md`](oap/README.md#installing-it-on-a-car).
 
-The ID7 page in `oap/tree/rhmiData/uiDescriptions/ID7/` is no longer a placeholder: it is generated from `oap/kit/app.json` (one `canvas` state, `MAIN`) with [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps)'s builder, which emits only widget templates BMW's own apps use on this firmware, and `ROOT_STATE` points at that state — so the tile has something to open. What the screen does now: the controller plays a cartridge, and only that — the launcher's rows are drawn, not selectable. What is **not** verified: those page templates were validated by that project's author on iDrive units, not on this one, there is no sound, and no head unit, `oap-sdk` or `mgu-render` daemon was available here — so the wrapper is verified against a fake socket and the kit emulator, not against a car. [`oap/README.md`](oap/README.md) lists what was fixed against the published specs and what remains.
+The ID7 page in `oap/tree/rhmiData/uiDescriptions/ID7/` is no longer a placeholder: it is generated from `oap/kit/app.json` (one `canvas` state, `MAIN`) with [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps)'s builder, which emits only widget templates BMW's own apps use on this firmware, and `ROOT_STATE` points at that state — so the tile has something to open. What the screen does now: the controller browses and searches the cartridges and plays the picked one. What is **not** verified: those page templates were validated by that project's author on iDrive units, not on this one, and no head unit, `oap-sdk` or `mgu-render` daemon was available here — so the wrapper is verified against a fake socket and the kit emulator, not against a car. Sound is written to the unit's audio output but has never been heard on one; [`oap/README.md`](oap/README.md) explains what that depends on and lists what remains.
 
 ## Adding cartridges
 
@@ -198,6 +201,8 @@ oap/                      the head-unit app (OAP), installed through mgu-repo.js
   src/render.js           mgu-render/1 client and the draw-op builder
   src/screen.js           the launcher screen, in draw ops
   src/font.js             5x7 glyph atlas for the renderer's text op
+  src/library.js          the cartridge list, the filter and the search keyboard
+  src/audio.js            the APU's samples as PCM for the unit's audio output
   src/theme.js, src/sdk.js  palette, metrics and the SDK/fallback switch
   tree/                   what the Store stages: package.json, rhmiData/
   tools/build.mjs         manifest checks + source package
@@ -220,7 +225,7 @@ LICENSE, NOTICE           Apache-2.0 terms and third-party attributions
 
 ## The original demo cartridge
 
-`public/roms/parked-proto.nes` is **not** a Nintendo ROM. It is an original homebrew written for this project: a top-down lane runner with vertical scrolling, sprites and a palette toggle. `tools/make-demo-rom.mjs` contains a small two-pass 6502 assembler, a CHR tile generator and a nametable builder, and produces the 40 KB NROM image (663 bytes of code). Regenerate it with:
+`public/roms/parked-proto.nes` is **not** a Nintendo ROM. It is an original homebrew written for this project: a top-down lane runner with vertical scrolling, sprites, a palette toggle and an engine note from the APU whose pitch follows the road. `tools/make-demo-rom.mjs` contains a small two-pass 6502 assembler, a CHR tile generator and a nametable builder, and produces the 40 KB NROM image (694 bytes of code). Regenerate it with:
 
 ```bash
 npm run rom
@@ -246,7 +251,7 @@ Build-time transitive dependencies (for example `scheduler`, `esbuild`, `rollup`
 
 The Apache-2.0 components are used under the terms of the Apache License, Version 2.0; their licence texts and copyright notices are retained in `node_modules/jsnes/LICENSE` and `node_modules/typescript/LICENSE.txt`. No separate `NOTICE` file was distributed with those packages at install time. MIT components are used under the MIT Licence, with their copyright notices retained in the respective package directories.
 
-**Everything else is original to this project**: the UI, layout and CSS artwork, the icon set, the demo cartridge and its assembler, the folder/archive import pipeline, the emulator host (framing, canvas output, audio sink, save-slot storage), and the interlock logic.
+**Everything else is original to this project**: the UI, layout and CSS artwork, the icon set, the demo cartridge and its assembler, the folder/archive import pipeline, the emulator host (framing, canvas output, audio sink, save-slot storage), the head unit's library, search keyboard and PCM output, and the interlock logic.
 
 ### Assets
 
@@ -255,7 +260,7 @@ No third-party fonts, images, sound effects or ROMs are bundled. The interface u
 ## Scope and honesty
 
 - The **browser build is not a head-unit app**: a car has no browser engine, so that package lists and installs in the Store without launching.
-- The **head-unit app is [`oap/`](oap/)** — a real OAP service that draws real `mgu-render` frames. It is verified against a fake renderer only: no car, no `oap-sdk` (not on npm) and no `mgu-render` daemon were available, its HMI description is a placeholder, and the emulator, input and audio still have to move off the browser.
+- The **head-unit app is [`oap/`](oap/)** — a real OAP service that draws real `mgu-render` frames, browses cartridges and plays their sound. It is verified against a fake renderer only: no car, no `oap-sdk` (not on npm) and no `mgu-render` daemon were available, and no audio output has been heard on a head unit — the PCM is written to whatever player or FIFO the unit has, and the screen says so when that is nothing.
 - **"100% ROM compatibility" is not achievable** by any NES emulator. Check the mapper list above and test your own cartridges.
 - The parked-only behaviour is demonstrated against simulated vehicle signals. A shipping implementation must read the real gear and wheel-speed signals and be validated against the vehicle's own safety requirements.
 - Use ROM files you are legally entitled to. This repository contains none.

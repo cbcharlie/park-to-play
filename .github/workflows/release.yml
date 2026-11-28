@@ -1,6 +1,6 @@
 name: Release
 
-# Pushing a tag (v0.3.1) builds both packages on GitHub's runner and publishes
+# Pushing a tag (v0.4.0) builds both packages on GitHub's runner and publishes
 # them, so the assets always come from the tagged commit and nothing is
 # uploaded by hand:
 #
@@ -76,12 +76,13 @@ jobs:
 
           1. In MGU Store: **Settings → Add source**, enter \`cbcharlie/park-to-play\`.
           2. Pick **Releases** (or the tag **\`${GITHUB_REF_NAME}\`**, or the branch **\`main\`**). On Releases the Store reads the \`catalog\` release and lists **Park To Play ${VERSION}** as a source package; the head unit builds \`parktoplay_console\` and links it against its own donor \`oap-sdk\`.
-          3. Open the tile: the launcher appears. Push the controller — the demo cartridge (\`PARKED PROTO\`) starts. Tilt is the d-pad, press is A, tilt + press is B, a long press is START, the knob is START/SELECT.
+          3. Open the tile: the library appears. Tilt or turn the knob to pick a cartridge, push to play, hold the controller to open the search keyboard (tilt/knob move, push types, DONE closes it). In a game tilt is the d-pad, press is A, tilt + press is B, a long press is START, the knob is START/SELECT.
           4. More cartridges: copy \`.nes\` files to a USB stick under \`/media/usb0/NES\` (or set \`PARKTOPLAY_ROMS\` to a folder).
+          5. Sound: the game's PCM goes to \`aplay\`, \`gst-launch-1.0\` or \`paplay\` when the unit has one; set \`PARKTOPLAY_AUDIO=pcm:/path/to/fifo\` for a native bridge, or \`off\`. With no output the screen says \`NO SOUND\`.
 
           If the Store still lists a browser package from an older cached catalog, remove the source and add it again (or pick the tag/branch instead), then install \`parktoplay_console\`.
 
-          Not in this release: sound (the APU's samples are dropped — \`mgu-render\` carries a picture and no audio stream), browsing the library from the car (the controller plays the first cartridge, the rows are drawn not selectable), and any test on real hardware.
+          Not verified in this release: anything on real hardware. The library, the search keyboard, the emulator and the PCM output are tested against a fake renderer and a file standing in for the audio device; no head unit, donor \`oap-sdk\` or car audio output was available here, and which player the unit ships is unknown. The demo cartridge (\`PARKED PROTO\`) has an engine note, so a working output is audible immediately.
 
           ## The browser build
 

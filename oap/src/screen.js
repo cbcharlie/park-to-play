@@ -1,19 +1,28 @@
 'use strict';
 
 /*
- * The wrapper's screen: a Park To Play launcher on the head-unit display,
+ * The wrapper's screen: a Park To Play library on the head-unit display,
  * drawn with mgu-render draw ops (no HMI widgets, so the same code works
  * with any renderer that speaks the protocol).
  *
- * `draw(ops, state)` writes one frame. `state` carries the screen size, the
- * font atlas, the cartridges and the parked flag; nothing here touches the
- * network, the clock or the SDK, so it can be tested on its own.
+ * `draw(ops, state)` writes one frame: the browser — search field, cartridge
+ * rows, the picked cartridge, and the on-screen keyboard the controller types
+ * on when search is open. `state` carries the screen size, the font atlas,
+ * the parked flag, what the audio output is doing and the library view from
+ * `library.js`; nothing here touches the network, the clock or the SDK, so it
+ * can be drawn on its own (tools/preview.mjs does).
  */
 
 const font = require('./font.js');
 const theme = require('./theme.js');
 
 const ATLAS_ID = 1;
+
+/* The browser's geometry, in the 1440x540 design space. */
+const SEARCH = { x: theme.PAD, y: theme.TOP_BAR + 20, w: 800, h: 56 };
+const LIST = { x: theme.PAD, y: SEARCH.y + SEARCH.h + 16, w: 800, rowH: 60, gap: 8 };
+const DETAIL = { x: 848, y: SEARCH.y, w: 1440 - 848 - theme.PAD, h: 236 };
+const HELP = { x: DETAIL.x, y: DETAIL.y + DETAIL.h + 12, w: DETAIL.w, h: 148 };
 
 /** Lays `text` out as glyph quads, left to right, at `scale`. */
 function drawText(ops, atlas, text, x, y, scale, colour) {
@@ -61,41 +70,192 @@ function drawPill(ops, atlas, text, rightX, y, scale, background, foreground) {
   return { x, width, height };
 }
 
-function drawCartridgeRow(ops, atlas, cartridge, x, y, width, height, available) {
+/** Shortens `text` to `max` characters, keeping the tail (a search as typed). */
+function tail(text, max) {
+  const value = String(text || '');
+  return value.length > max ? value.slice(value.length - max) : value;
+}
+
+/** Trims a path to the end that says where the cartridge is. */
+function tailPath(path, max) {
+  const value = String(path || '');
+  return value.length > max ? '...' + value.slice(value.length - (max - 3)) : value;
+}
+
+function drawTopBar(ops, atlas, state) {
   const c = theme.colour;
-  ops.card(x, y, width, height, 14, [
+  const width = state.width || theme.SCREEN.width;
+  ops.rect(0, 0, width, theme.TOP_BAR, c.panel);
+  ops.rect(0, theme.TOP_BAR - 1, width, 1, c.line);
+  ops.rrect(theme.PAD, 16, 24, 24, 8, c.accent);
+  drawText(ops, atlas, 'P', theme.PAD + 6, 20, 2, c.white);
+  drawText(ops, atlas, 'PARK TO PLAY', theme.PAD + 40, 20, 2, c.text);
+  drawLabel(ops, atlas, 'MGU STORE · IDRIVE 7', theme.PAD + 40, 40, c.textDim);
+
+  const parked = state.parked !== false;
+  drawPill(ops, atlas, state.controller || 'NO CONTROLLER', width - theme.PAD - 150, 15, 1, c.panelSoft, c.textDim);
+  drawPill(ops, atlas, parked ? 'PARKED' : 'IN GEAR', width - theme.PAD, 15, 1, parked ? c.parkSoft : c.accentSoft, parked ? c.park : c.warn);
+}
+
+/** The filter field: the query, the caret while typing, and where the pick is. */
+function drawSearchBox(ops, atlas, library) {
+  const c = theme.colour;
+  const box = SEARCH;
+  ops.card(box.x, box.y, box.w, box.h, 12, [
     { at: 0, colour: c.panelSoft },
     { at: 1, colour: c.panel }
   ]);
-  ops.rrect(x + 14, y + 14, 44, height - 28, 10, c.accentSoft);
+  if (library.keyboard) ops.rstroke(box.x, box.y, box.w, box.h, 12, 2, c.accent);
+  else ops.rstroke(box.x, box.y, box.w, box.h, 12, 1, c.line);
+  drawLabel(ops, atlas, 'SEARCH', box.x + 18, box.y + 9, c.accent);
+
+  const shown = tail(library.query, 44);
+  if (shown) drawText(ops, atlas, shown + (library.keyboard ? '_' : ''), box.x + 18, box.y + 26, 2, c.text);
+  else drawText(ops, atlas, library.keyboard ? '_' : 'TYPE TO FILTER · HOLD THE CONTROLLER', box.x + 18, box.y + 26, 2, c.textDim);
+
+  drawPill(ops, atlas, `${library.position} OF ${library.count}`, box.x + box.w - 14, box.y + 18, 1, c.panelSoft, c.textDim);
+}
+
+/** One cartridge row: its initial, title, size and mapper, and how to open it. */
+function drawRow(ops, atlas, row, x, y, w, h, parked) {
+  const c = theme.colour;
+  const item = row.item || {};
+  if (row.selected) {
+    ops.card(x, y, w, h, 14, [
+      { at: 0, colour: c.accentSoft },
+      { at: 1, colour: c.panelSoft }
+    ]);
+    ops.rstroke(x, y, w, h, 14, 2, c.accent);
+  } else {
+    ops.card(x, y, w, h, 14, [
+      { at: 0, colour: c.panelSoft },
+      { at: 1, colour: c.panel }
+    ]);
+  }
+
+  const boxSize = h - 20;
+  ops.rrect(x + 14, y + 10, boxSize, boxSize, 10, row.selected ? c.accent : c.accentSoft);
+  const glyphScale = 3;
   drawTextCentred(
     ops,
     atlas,
-    cartridge.title.slice(0, 1),
-    x + 36,
-    y + (height / 2) - (font.GLYPH_H * 2),
-    4,
-    c.accent
+    String(item.title || '?').slice(0, 1),
+    x + 14 + (boxSize / 2),
+    y + 10 + ((boxSize - (font.GLYPH_H * glyphScale)) / 2),
+    glyphScale,
+    row.selected ? c.white : c.accent
   );
-  drawText(ops, atlas, cartridge.title, x + 74, y + 18, 2, c.text);
-  drawLabel(ops, atlas, cartridge.meta, x + 74, y + 40, c.textDim);
-  drawPill(
+
+  const textX = x + 18 + boxSize;
+  drawText(ops, atlas, String(item.title || 'CARTRIDGE').slice(0, 34), textX, y + 12, 2, row.selected ? c.white : c.text);
+  drawLabel(ops, atlas, item.meta || '', textX, y + 34, c.textDim);
+  if (row.selected) {
+    drawPill(
+      ops,
+      atlas,
+      parked ? 'PUSH TO PLAY' : 'PARK TO PLAY',
+      x + w - 14,
+      y + 18,
+      1,
+      parked ? c.parkSoft : c.accentSoft,
+      parked ? c.park : c.textDim
+    );
+  }
+}
+
+/** The picked cartridge's details, or why there is nothing to pick. */
+function drawDetails(ops, atlas, library, parked) {
+  const c = theme.colour;
+  const box = DETAIL;
+  ops.card(box.x, box.y, box.w, box.h, 16, [
+    { at: 0, colour: c.panelSoft },
+    { at: 1, colour: c.panel }
+  ]);
+  drawLabel(ops, atlas, 'SELECTED', box.x + 20, box.y + 18, c.accent);
+
+  const item = library.selected;
+  if (!item) {
+    drawText(ops, atlas, 'NO CARTRIDGE', box.x + 20, box.y + 44, 3, c.textDim);
+    const reason = library.query ? `NOTHING MATCHES ${tail(library.query, 24)}` : 'PLUG IN THE USB DRIVE';
+    drawLabel(ops, atlas, reason, box.x + 20, box.y + 84, c.textDim);
+    drawLabel(ops, atlas, 'DEL TO EDIT · CLEAR TO SHOW ALL', box.x + 20, box.y + 104, c.textDim);
+    return;
+  }
+
+  drawText(ops, atlas, String(item.title || 'CARTRIDGE').slice(0, 28), box.x + 20, box.y + 42, 3, c.text);
+  drawLabel(ops, atlas, item.meta || '', box.x + 20, box.y + 80, c.textDim);
+  drawLabel(ops, atlas, tailPath(item.file || '', 78), box.x + 20, box.y + 98, c.textDim);
+
+  const label = parked ? 'PUSH THE CONTROLLER TO PLAY' : 'SHIFT TO P FOR GAMEPLAY';
+  ops.rrect(box.x + 20, box.y + box.h - 68, font.measure(label, 2) + 44, 46, 12, parked ? c.accent : c.panel);
+  drawText(ops, atlas, label, box.x + 42, box.y + box.h - 54, 2, parked ? c.white : c.textDim);
+}
+
+/** The controller's cheat sheet, and the audio output. */
+function drawHelp(ops, atlas, state) {
+  const c = theme.colour;
+  const box = HELP;
+  const audio = state.audio || 'SOUND OFF';
+  ops.card(box.x, box.y, box.w, box.h, 16, [
+    { at: 0, colour: c.panelSoft },
+    { at: 1, colour: c.panel }
+  ]);
+  drawLabel(ops, atlas, 'HOW TO BROWSE', box.x + 20, box.y + 16, c.accent);
+  drawLabel(ops, atlas, 'TILT OR KNOB: SCROLL THE LIST', box.x + 20, box.y + 38, c.textDim);
+  drawLabel(ops, atlas, 'HOLD THE CONTROLLER: SEARCH', box.x + 20, box.y + 54, c.textDim);
+  drawLabel(ops, atlas, 'PUSH: OPEN THE PICKED CARTRIDGE', box.x + 20, box.y + 70, c.textDim);
+  drawLabel(ops, atlas, 'HOLD AGAIN: BACK TO THE LIST', box.x + 20, box.y + 86, c.textDim);
+  drawLabel(ops, atlas, `AUDIO OUTPUT: ${audio}`, box.x + 20, box.y + 110, audio === 'SOUND' ? c.park : c.warn);
+}
+
+/** The controller's keyboard: seven cells a row, the focused one lit. */
+function drawKeyboard(ops, atlas, library) {
+  const c = theme.colour;
+  const keys = library.keys;
+  const focus = library.focus;
+  const gap = 8;
+  const rowGap = 7;
+  const cellW = Math.floor((LIST.w - (gap * 6)) / 7);
+  const cellH = 44;
+  const top = LIST.y;
+
+  for (let row = 0; row < keys.length; row += 1) {
+    for (let col = 0; col < keys[row].length; col += 1) {
+      const key = keys[row][col];
+      const x = LIST.x + (col * (cellW + gap));
+      const y = top + (row * (cellH + rowGap));
+      const focused = focus.row === row && focus.col === col;
+      const action = key.length > 1;
+      ops.rrect(x, y, cellW, cellH, 10, focused ? c.accent : action ? c.accentSoft : c.panelSoft);
+      if (focused) ops.rstroke(x, y, cellW, cellH, 10, 2, c.white);
+      drawTextCentred(
+        ops,
+        atlas,
+        key,
+        x + (cellW / 2),
+        y + ((cellH - (font.GLYPH_H * 2)) / 2),
+        action ? 1 : 2,
+        focused ? c.white : action ? c.accent : c.text
+      );
+    }
+  }
+
+  drawLabel(
     ops,
     atlas,
-    available ? 'READY' : 'LOCKED',
-    x + width - 16,
-    y + 18,
-    1,
-    available ? c.parkSoft : c.accentSoft,
-    available ? c.park : c.textDim
+    'TILT OR KNOB: MOVE · PUSH: TYPE · DONE CLOSES THE KEYBOARD',
+    LIST.x,
+    top + (keys.length * (cellH + rowGap)) + 6,
+    c.textDim
   );
 }
 
 /**
  * One frame.
  *
- * state: { width, height, atlas, parked, cartridges: [{ title, meta }],
- *          controller: string, fps: number, now: number }
+ * state: { width, height, atlas, parked, controller, fps, audio,
+ *          library: { query, count, total, rows, selected, position,
+ *                      keyboard, focus, keys } }
  */
 function draw(ops, state) {
   const c = theme.colour;
@@ -103,96 +263,64 @@ function draw(ops, state) {
   const height = state.height || theme.SCREEN.height;
   const atlas = state.atlas;
   const parked = state.parked !== false;
-  const cartridges = state.cartridges || [];
-  const pad = theme.PAD;
+  const library = state.library || {
+    query: '',
+    count: 0,
+    total: 0,
+    rows: [],
+    selected: null,
+    position: 0,
+    keyboard: false,
+    focus: { row: 0, col: 0 },
+    keys: require('./library.js').KEYS
+  };
 
   ops.clear(c.bg);
+  drawTopBar(ops, atlas, state);
+  drawSearchBox(ops, atlas, library);
 
-  /* Top bar: identity on the left, the vehicle state on the right. */
-  ops.rect(0, 0, width, theme.TOP_BAR, c.panel);
-  ops.rect(0, theme.TOP_BAR - 1, width, 1, c.line);
-  ops.rrect(pad, 16, 24, 24, 8, c.accent);
-  drawText(ops, atlas, 'P', pad + 6, 20, 2, c.white);
-  drawText(ops, atlas, 'PARK TO PLAY', pad + 40, 20, 2, c.text);
-  drawLabel(ops, atlas, 'MGU STORE · IDRIVE 7', pad + 40, 40, c.textDim);
-
-  drawPill(ops, atlas, state.controller || 'NO CONTROLLER', width - pad - 150, 15, 1, c.panelSoft, c.textDim);
-  drawPill(ops, atlas, parked ? 'PARKED' : 'IN GEAR', width - pad, 15, 1, parked ? c.parkSoft : c.accentSoft, parked ? c.park : c.warn);
-
-  /* Hero: the console app. */
-  const heroX = pad;
-  const heroY = theme.TOP_BAR + 20;
-  const heroW = Math.round((width - (pad * 3)) * 0.56);
-  const heroH = height - theme.TOP_BAR - theme.FOOTER - 60;
-
-  ops.card(heroX, heroY, heroW, heroH, 20, [
-    { at: 0, colour: c.panelSoft },
-    { at: 1, colour: c.panel }
-  ]);
-  drawLabel(ops, atlas, 'FEATURED · GAMES', heroX + 28, heroY + 24, c.accent);
-  drawText(ops, atlas, 'POCKET DRIVE', heroX + 26, heroY + 48, 6, c.text);
-  drawText(ops, atlas, 'THE NES, IN YOUR CENTRE CONSOLE.', heroX + 28, heroY + 106, 2, c.textDim);
-  drawText(ops, atlas, 'USB CARTRIDGES · ZIP ARCHIVES · BLUETOOTH PADS', heroX + 28, heroY + 132, 1, c.textDim);
-  drawText(ops, atlas, 'FOUR SAVE SLOTS · AUTOSAVE · PARKED-ONLY PLAY', heroX + 28, heroY + 148, 1, c.textDim);
-
-  /* Primary action. */
-  const buttonY = heroY + heroH - 86;
-  const continueLabel = cartridges.length ? `CONTINUE · ${cartridges[0].title}` : 'OPEN THE LIBRARY';
-  const buttonW = font.measure(continueLabel, 2) + 64;
-  ops.rrect(heroX + 28, buttonY, buttonW, 52, 14, parked ? c.accent : c.panelSoft);
-  drawText(ops, atlas, continueLabel, heroX + 44, buttonY + 17, 2, parked ? c.white : c.textDim);
-
-  const secondaryLabel = 'ADD A CARTRIDGE';
-  const secondaryX = heroX + 28 + buttonW + 16;
-  ops.rstroke(secondaryX, buttonY, font.measure(secondaryLabel, 2) + 56, 52, 14, 1.5, c.line);
-  drawText(ops, atlas, secondaryLabel, secondaryX + 28, buttonY + 17, 2, c.text);
-
-  drawLabel(
-    ops,
-    atlas,
-    parked ? 'PARKED · PUSH THE CONTROLLER TO PLAY' : 'SHIFT TO P TO PLAY',
-    heroX + 28,
-    buttonY + 66,
-    parked ? c.park : c.warn
-  );
-
-  /* Right column: what is on the drive. */
-  const listX = heroX + heroW + pad;
-  const listW = width - listX - pad;
-  drawText(ops, atlas, 'ON THIS DRIVE', listX, heroY + 4, 2, c.text);
-  drawLabel(ops, atlas, `${cartridges.length} CARTRIDGE${cartridges.length === 1 ? '' : 'S'}`, listX, heroY + 26, c.textDim);
-
-  const rows = cartridges.slice(0, 3);
-  const rowH = 74;
-  if (!rows.length) {
-    ops.card(listX, heroY + 44, listW, rowH, 14, [
+  if (library.keyboard) {
+    drawKeyboard(ops, atlas, library);
+  } else if (!library.rows.length) {
+    ops.card(LIST.x, LIST.y, LIST.w, 120, 14, [
       { at: 0, colour: c.panelSoft },
       { at: 1, colour: c.panel }
     ]);
-    drawText(ops, atlas, 'NO CARTRIDGES YET', listX + 24, heroY + 62, 2, c.textDim);
-    drawLabel(ops, atlas, 'PLUG IN THE USB DRIVE, THEN RESCAN', listX + 24, heroY + 88, c.textDim);
+    drawText(ops, atlas, 'NO CARTRIDGE MATCHES', LIST.x + 24, LIST.y + 26, 2, c.textDim);
+    drawLabel(
+      ops,
+      atlas,
+      library.query ? 'HOLD THE CONTROLLER AND CLEAR THE SEARCH' : 'PLUG IN THE USB DRIVE, THEN RESTART THE APP',
+      LIST.x + 24,
+      LIST.y + 58,
+      c.textDim
+    );
   } else {
-    rows.forEach((cartridge, index) => {
-      drawCartridgeRow(ops, atlas, cartridge, listX, heroY + 44 + (index * (rowH + 12)), listW, rowH, parked);
+    library.rows.forEach((row, index) => {
+      drawRow(ops, atlas, row, LIST.x, LIST.y + (index * (LIST.rowH + LIST.gap)), LIST.w, LIST.rowH, parked);
     });
   }
 
-  /* Footer: the vehicle bus, as the browser build shows it. */
+  drawDetails(ops, atlas, library, parked);
+  drawHelp(ops, atlas, state);
+
   const footerY = height - theme.FOOTER;
   ops.rect(0, footerY, width, theme.FOOTER, c.panel);
   ops.rect(0, footerY, width, 1, c.line);
-  drawLabel(ops, atlas, 'VEHICLE BUS · SIMULATED', pad, footerY + 16, c.textDim);
-  drawPill(ops, atlas, 'P', pad + 176, footerY + 8, 1, c.parkSoft, c.park);
-  drawLabel(ops, atlas, parked ? 'PARK - GAMEPLAY ENABLED' : 'INTERLOCK ENGAGED', pad + 220, footerY + 16, parked ? c.park : c.warn);
+  drawLabel(ops, atlas, 'VEHICLE BUS · SIMULATED', theme.PAD, footerY + 16, c.textDim);
+  drawPill(ops, atlas, 'P', theme.PAD + 176, footerY + 8, 1, c.parkSoft, c.park);
+  drawLabel(ops, atlas, parked ? 'PARK - GAMEPLAY ENABLED' : 'INTERLOCK ENGAGED', theme.PAD + 220, footerY + 16, parked ? c.park : c.warn);
+  const audio = state.audio || 'SOUND OFF';
+  const fpsPill = drawPill(ops, atlas, `${Math.round(state.fps || 0)} FPS`, width - theme.PAD, footerY + 8, 1, c.panelSoft, c.textDim);
   drawPill(
     ops,
     atlas,
-    `${Math.round(state.fps || 0)} FPS`,
-    width - pad,
+    audio,
+    fpsPill.x - 12,
     footerY + 8,
     1,
     c.panelSoft,
-    c.textDim
+    audio === 'SOUND' ? c.park : c.warn
   );
 
   return ops;
@@ -200,9 +328,9 @@ function draw(ops, state) {
 
 /*
  * The game: the NES picture in the middle of the screen, integer-scaled so a
- * 256x240 frame has square pixels and no blur, with the title and the pad's
- * held buttons around it. `state` carries `imageId`, the pixmap the app has
- * uploaded, and the buttons it is holding.
+ * 256x240 frame has square pixels and no blur, with the title, the pad's held
+ * buttons and the audio output around it. `state` carries `imageId`, the
+ * pixmap the app has uploaded, and the buttons it is holding.
  */
 function drawGame(ops, state) {
   const c = theme.colour;
@@ -230,11 +358,23 @@ function drawGame(ops, state) {
   ops.rect(0, footerY, width, theme.FOOTER, c.panel);
   ops.rect(0, footerY, width, 1, c.line);
   drawLabel(ops, atlas, 'TILT: D-PAD · PUSH: A · TILT+PUSH: B · HOLD: START · KNOB: SELECT', theme.PAD, footerY + 16, c.textDim);
+
+  const audio = state.audio || 'SOUND OFF';
+  const audioPill = drawPill(
+    ops,
+    atlas,
+    audio,
+    width - theme.PAD,
+    footerY + 8,
+    1,
+    c.panelSoft,
+    audio === 'SOUND' ? c.park : c.warn
+  );
   drawPill(
     ops,
     atlas,
     state.buttons && state.buttons.length ? state.buttons.join(' ') : 'READY',
-    width - theme.PAD,
+    audioPill.x - 12,
     footerY + 8,
     1,
     c.panelSoft,
@@ -244,4 +384,4 @@ function drawGame(ops, state) {
   return ops;
 }
 
-module.exports = { draw, drawGame, drawText, drawTextCentred, drawLabel, drawPill, ATLAS_ID };
+module.exports = { draw, drawGame, drawText, drawTextCentred, drawLabel, drawPill, ATLAS_ID, SEARCH, LIST, DETAIL, HELP };

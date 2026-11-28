@@ -9,8 +9,9 @@
  * array's bytes are already R, G, B, A in row order: the frame goes to
  * mgu-render as an opaque RGBA pixmap without a conversion pass.
  *
- * Audio is not wired: the APU runs (it costs nothing) and its samples are
- * dropped. The car's audio path is a separate piece of work (oap/README.md).
+ * Audio: jsnes hands over one stereo sample at a time; `audio.js` turns them
+ * into raw PCM for the unit's player (oap/README.md, "Sound"). Without a sink
+ * the samples are dropped and the screen says so.
  */
 
 const jsnes = require('./jsnes.js');
@@ -29,6 +30,8 @@ class Console {
     this.log = opts.log || function () {};
     /* onFrame(pixels, width, height): called once per emulated frame. */
     this.onFrame = opts.onFrame || function () {};
+    /* An Audio sink (audio.js): its push(left, right) gets every APU sample. */
+    this.audio = opts.audio || null;
     this.nes = null;
     this.title = null;
     this.frames = 0;
@@ -60,16 +63,22 @@ class Console {
       throw new Error('not an iNES cartridge (no NES\\x1a header, or over 8 MB)');
     }
     const self = this;
+    const audio = this.audio;
     const nes = new jsnes.NES({
       onFrame: function (frameBuffer) {
         self._frame(frameBuffer);
       },
-      onAudioSample: function () {},
+      /* 44,100 samples a second, left and right in -1..1. */
+      onAudioSample: audio
+        ? function (left, right) {
+            audio.push(left, right);
+          }
+        : function () {},
       onStatusUpdate: function (status) {
         if (status) self.log('nes: ' + status);
       },
-      emulateSound: false,
-      sampleRate: 44100
+      emulateSound: Boolean(audio),
+      sampleRate: audio ? audio.rate : 44100
     });
     /* jsnes reads the ROM as a binary string, one char a byte. */
     nes.loadROM(Buffer.from(bytes).toString('latin1'));
@@ -119,11 +128,17 @@ class Console {
     this.onFrame(this.indices, WIDTH, HEIGHT);
   }
 
-  /** One frame, 1/60.0988 s of game time. */
+  /** One frame, 1/60.0988 s of game time; its audio goes to the sink. */
   frame() {
     if (!this.nes) return false;
     this.nes.frame();
     return true;
+  }
+
+  /** Starts or stops the sound without touching the cartridge. */
+  setAudio(audio) {
+    this.audio = audio || null;
+    return this;
   }
 
   reset() {

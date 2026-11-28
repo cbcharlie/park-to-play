@@ -7,6 +7,9 @@
  * the port itself — the real jsnes core, the demo cartridge, the pixmap upload
  * and the controller mapping:
  *
+ *   - the launcher is a library: a tilt and a knob turn move the pick, a
+ *     long press opens the search keyboard, a press types, a search filters
+ *     the list, and a cartridge that cannot be read leaves the list up;
  *   - the launcher's press starts the game (X_CCU, short press, no tilt);
  *   - the app asks for 60 fps, grabs the controller and uploads a 256x240
  *     RGBA pixmap (X_PIXMAP format 2) in X_PIXELS bands;
@@ -202,6 +205,8 @@ const server = net.createServer((socket) => {
   socket.on("error", () => {});
 });
 
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 const waitFor = async (what, predicate, timeoutMs) => {
   const started = Date.now();
   while (Date.now() - started < (timeoutMs || 4000)) {
@@ -273,6 +278,9 @@ const run = async () => {
 
   process.env.MGU_RENDER_SOCKET = socketPath;
   process.env.PARKTOPLAY_ROMS = path.resolve("oap/tree/roms");
+  /* Sound goes to a file through the same sink a FIFO bridge would read. */
+  const audioFile = path.join(os.tmpdir(), `parktoplay-audio-${process.pid}.pcm`);
+  process.env.PARKTOPLAY_AUDIO = "pcm:" + audioFile;
   const { app, ROOT_STATE } = require("../oap/src/app.js");
 
   if (!(await waitFor("HELLO", () => hellos > 0, 4000))) return;
@@ -282,13 +290,60 @@ const run = async () => {
 
   const cartridges = app._cartridges.map((c) => c.title);
   check("the demo cartridge is found", cartridges.length >= 1, JSON.stringify(cartridges));
+  check("the cartridge rows carry the size and the mapper", /KB/.test(app.library.current().meta) && /NROM/.test(app.library.current().meta), app.library.current().meta);
+
+  /* Browsing: a list, a pick, and the search keyboard the controller types on. */
+  app.setCartridges([
+    ...app._cartridges,
+    { title: "SUPER MARIO BROS", file: "/nonexistent/SUPER MARIO BROS.nes", size: 40976, mapperName: "NROM" },
+    { title: "CASTLEVANIA", file: "/nonexistent/CASTLEVANIA.nes", size: 131088, mapperName: "CNROM" }
+  ]);
+  check("the list holds the scan and the added rows", app.library.count === 3, String(app.library.count));
+
+  client.write(ccu(10, 100, 0, 7)); // tilt DOWN
+  await delay(60);
+  client.write(ccu(11, 100, 0, 0));
+  await delay(60);
+  check("a tilt moves the pick", app.library.current() && app.library.current().title === "SUPER MARIO BROS", app.library.current() && app.library.current().title);
+
+  client.write(ccu(12, 101, 0, 0)); // one knob turn
+  await delay(60);
+  check("a knob turn moves the pick", app.library.current() && app.library.current().title === "CASTLEVANIA", app.library.current() && app.library.current().title);
+
+  client.write(ccu(13, 101, 2, 0)); // long press
+  await delay(80);
+  check("a long press opens the search keyboard", app.library.keyboard === true);
+  check("the keyboard is drawn", (() => {
+    const frames = of(T.FRAME);
+    return frames.length > 0 && walkOps(frames[frames.length - 1].payload).counts[11] >= 4;
+  })());
+
+  client.write(ccu(14, 101, 1, 0)); // press: types the focused key, A
+  await delay(80);
+  check("a press types on the keyboard", app.library.query === "A", app.library.query);
+
+  app.search("MARIO");
+  check("search filters the list", app.library.count === 1, JSON.stringify(app.library.results.map((r) => r.title)));
+  client.write(ccu(15, 101, 2, 0)); // long press closes the keyboard
+  await delay(80);
+  check("a long press closes the keyboard and keeps the filter", app.library.keyboard === false && app.library.query === "MARIO", app.library.query);
+
+  /* A cartridge the unit cannot read reports and leaves the browser up. */
+  client.write(ccu(16, 101, 1, 0));
+  await delay(150);
+  check("a cartridge that cannot be read keeps the browser up", app.mode === "library");
+  app.search("");
+  app.library.select(0);
 
   /* A short press with no direction is A: on the launcher that opens the game. */
-  client.write(ccu(1, 100, 1, 0));
+  client.write(ccu(20, 101, 1, 0));
   if (!(await waitFor("the game to start", () => app.mode === "game", 4000))) return;
   check("the press started the cartridge", true);
+  /* Mode changes in the app before its writes reach the socket. */
+  await waitFor("the game's frame rate", () => of(T.FPS).some((m) => m.payload.readUInt32LE(0) === 60), 2000);
   check("the app asks for 60 fps in a game", of(T.FPS).some((m) => m.payload.readUInt32LE(0) === 60), JSON.stringify(of(T.FPS).map((m) => m.payload.readUInt32LE(0))));
   check("the controller is grabbed", of(T.X_GRAB).some((m) => m.payload.readUInt32LE(0) === 1));
+  check("the game's sound reaches the output", app.audio.label() === "SOUND", app.audio.label());
 
   if (!(await waitFor("the pixmap", () => of(T.X_PIXMAP).length, 4000))) return;
   const pixmap = of(T.X_PIXMAP)[0].payload;
@@ -310,6 +365,8 @@ const run = async () => {
 
   /* Let the game run for a couple of seconds before judging the picture. */
   await waitFor("90 emulated frames", () => app._nes.frames >= 90, 6000);
+  check("the cartridge's APU samples are handed to the sink", app.audio.stats.samples > 30000, JSON.stringify(app.audio.stats));
+  check("the sink keeps up with the game", app.audio.stats.dropped === 0, JSON.stringify(app.audio.stats));
 
   /* Rebuild the picture from every X_PIXELS band, in order. */
   const indices = Buffer.alloc(256 * 240);
@@ -367,9 +424,20 @@ const run = async () => {
   /* the HMI hides the app: the game stops */
   client.write(message(T.CLOSED, Buffer.alloc(0)));
   if (await waitFor("the launcher again", () => app.mode === "library", 4000)) {
-    check("leaving the game returns to the library", of(T.FPS).some((m) => m.payload.readUInt32LE(0) === 30));
-    check("the controller is released", of(T.X_GRAB).some((m) => m.payload.readUInt32LE(0) === 0));
+    await waitFor("the launcher's frame rate", () => of(T.FPS).slice(-1)[0] && of(T.FPS).slice(-1)[0].payload.readUInt32LE(0) === 30, 2000);
+    check("leaving the game returns to the library", of(T.FPS).slice(-1)[0].payload.readUInt32LE(0) === 30);
+    check("the controller is released", of(T.X_GRAB).slice(-1)[0].payload.readUInt32LE(0) === 0);
   }
+
+  /* The sound stops with the game, and what it sent was written out. */
+  const audioStarted = Date.now();
+  while ((!fs.existsSync(audioFile) || fs.statSync(audioFile).size === 0) && Date.now() - audioStarted < 2000) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  const audioBytes = fs.existsSync(audioFile) ? fs.statSync(audioFile).size : 0;
+  check("leaving the game stops the sound", app.audio.enabled === false, app.audio.status);
+  check("the sound stream was written", audioBytes > 1000, String(audioBytes));
+  fs.rmSync(audioFile, { force: true });
 
   clearInterval(ticker);
   app._renderer.close();
@@ -386,6 +454,7 @@ const run = async () => {
     pixels: bands,
     rects,
     colours: unique.size,
+    audioBytes,
     png
   };
   if (failures.length) {

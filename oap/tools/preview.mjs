@@ -268,23 +268,47 @@ function encodePng(width, height, rgba) {
 const width = 1440;
 const height = 540;
 const atlas = font.buildAtlas();
-const ops = new Ops();
-screen.draw(ops, {
-  width,
-  height,
-  atlas,
-  parked: true,
-  controller: "KEYBOARD",
-  fps: 60,
-  cartridges: [
-    { title: "PARKED PROTO", meta: "NROM · 40 KB · DEMO" },
-    { title: "CONTRA", meta: "MMC3 · 256 KB · USB" },
-    { title: "ZIP PACK", meta: "ARCHIVE · 2 GAMES" }
-  ]
-});
 
-const canvas = render(ops.bytes(), width, height, atlas);
-const out = path.join(root, "artifacts", "oap-wrapper.png");
-fs.mkdirSync(path.dirname(out), { recursive: true });
-fs.writeFileSync(out, encodePng(width, height, Buffer.from(canvas.data.buffer)));
-console.log(`wrote ${path.relative(root, out)} — ${width}x${height}, ${ops.ops} draw commands`);
+/* The same model the app browses with, so the picture is not a mock-up. */
+const Library = require("../src/library.js");
+const cartridges = [
+  { title: "BALLOON FIGHT", file: "/media/usb0/NES/BALLOON FIGHT.nes", meta: "40 KB · NROM" },
+  { title: "BATTLE CITY", file: "/media/usb0/NES/BATTLE CITY.nes", meta: "24 KB · NROM" },
+  { title: "CASTLEVANIA", file: "/media/usb0/NES/CASTLEVANIA.nes", meta: "128 KB · CNROM" },
+  { title: "CONTRA", file: "/media/usb0/NES/CONTRA.nes", meta: "128 KB · UXROM" },
+  { title: "EXCITEBIKE", file: "/media/usb0/NES/EXCITEBIKE.nes", meta: "40 KB · NROM" },
+  { title: "ICE CLIMBER", file: "/media/usb0/NES/ICE CLIMBER.nes", meta: "24 KB · NROM" },
+  { title: "MEGA MAN 2", file: "/media/usb0/NES/MEGA MAN 2.nes", meta: "256 KB · MMC1" },
+  { title: "METROID", file: "/media/usb0/NES/METROID.nes", meta: "128 KB · UXROM" },
+  { title: "PARKED PROTO", file: "/media/usb0/NES/PARKED PROTO.nes", meta: "40 KB · NROM" },
+  { title: "SUPER MARIO BROS", file: "/media/usb0/NES/SUPER MARIO BROS.nes", meta: "40 KB · NROM" },
+  { title: "ZELDA", file: "/media/usb0/NES/ZELDA.nes", meta: "128 KB · MMC1" }
+];
+
+const draw = (library, file) => {
+  const ops = new Ops();
+  screen.draw(ops, {
+    width,
+    height,
+    atlas,
+    parked: true,
+    controller: "CONTROLLER",
+    fps: 30,
+    audio: "SOUND",
+    library: library.view()
+  });
+  const canvas = render(ops.bytes(), width, height, atlas);
+  const out = path.join(root, "artifacts", file);
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.writeFileSync(out, encodePng(width, height, Buffer.from(canvas.data.buffer)));
+  console.log(`wrote ${path.relative(root, out)} — ${width}x${height}, ${ops.ops} draw commands`);
+};
+
+const browsing = new Library({ items: cartridges, rows: 5 });
+browsing.select(2);
+draw(browsing, "oap-wrapper.png");
+
+const searching = new Library({ items: cartridges, rows: 5 });
+searching.openKeyboard();
+searching.setQuery("MARIO");
+draw(searching, "oap-search.png");

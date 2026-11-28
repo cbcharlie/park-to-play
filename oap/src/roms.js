@@ -8,7 +8,10 @@
  * app's own `roms/` folder (the demo cartridge ships there), the folder a
  * service can point at with `PARKTOPLAY_ROMS`, then the usual mount points.
  * One level deep, `.nes` files only, and each file's header is checked before
- * it is offered — a wrong file must not stop the app from starting.
+ * it is offered — a wrong file must not stop the app from starting. The
+ * header's mapper number is read too, so the library can say what a cartridge
+ * needs instead of only how big it is (src/lib/roms.ts has the browser's
+ * table).
  *
  * No ZIP: inflating one needs a library, and fflate is in the browser bundle,
  * not in this app (oap/README.md). A zipped cartridge has to be unpacked
@@ -24,6 +27,48 @@ const HEADER = [0x4e, 0x45, 0x53, 0x1a];
 /** The package root: `javascript/` on the car, `oap/src/` here. */
 function root() {
   return path.resolve(__dirname, '..');
+}
+
+/* The mapper ids jsnes runs, named as the platform is. */
+const MAPPERS = {
+  0: 'NROM',
+  1: 'MMC1',
+  2: 'UXROM',
+  3: 'CNROM',
+  4: 'MMC3',
+  5: 'MMC5',
+  7: 'AXROM',
+  9: 'MMC2',
+  11: 'COLOR DREAMS',
+  34: 'BNROM',
+  38: 'UNROM 38',
+  66: 'GXROM',
+  71: 'CAMERICA',
+  79: 'NAMCO 79',
+  94: 'UN1ROM',
+  118: 'TLSROM',
+  119: 'TQROM',
+  140: 'JALECO',
+  180: 'UNROM 180',
+  240: 'UNROM 240',
+  241: 'UNROM 241'
+};
+
+function mapperName(id) {
+  return Object.prototype.hasOwnProperty.call(MAPPERS, id) ? MAPPERS[id] : `MAPPER ${id}`;
+}
+
+/** The 16-byte header's mapper number: byte 6's high nibble, byte 7's high nibble. */
+function mapper(file) {
+  try {
+    const fd = fs.openSync(file, 'r');
+    const head = Buffer.alloc(8);
+    fs.readSync(fd, head, 0, 8, 0);
+    fs.closeSync(fd);
+    return ((head[7] >> 4) << 4) | (head[6] >> 4);
+  } catch (error) {
+    return 0;
+  }
 }
 
 function isCartridge(file) {
@@ -92,7 +137,15 @@ function scan(log) {
       }
       if (seen[file]) continue;
       seen[file] = true;
-      found.push({ title: title(file), file: file, size: fs.statSync(file).size });
+      const mapperId = mapper(file);
+      found.push({
+        title: title(file),
+        file: file,
+        folder: path.basename(path.dirname(file)),
+        size: fs.statSync(file).size,
+        mapper: mapperId,
+        mapperName: mapperName(mapperId)
+      });
     }
   }
   found.sort((a, b) => (a.title < b.title ? -1 : a.title > b.title ? 1 : 0));
@@ -106,4 +159,4 @@ function read(file) {
   return fs.readFileSync(file);
 }
 
-module.exports = { scan, read, isCartridge, folders, MAX_BYTES };
+module.exports = { scan, read, isCartridge, folders, mapper, mapperName, MAPPERS, MAX_BYTES };

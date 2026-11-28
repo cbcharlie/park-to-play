@@ -18,6 +18,8 @@ const theme = require('./theme.js');
 const Console = require('./nes.js');
 const Pad = require('./pad.js');
 const roms = require('./roms.js');
+const Audio = require('./audio.js');
+const Library = require('./library.js');
 
 const APP_ID = 'parktoplay_console';
 /* The HMI state the tile opens: the one state of the page in
@@ -53,13 +55,21 @@ class ParkToPlay extends OnlineApp {
     /* The demo cartridge ships with the browser build; on the car the drive
      * is scanned by the updater's mount, which is not wired up yet. */
     this._cartridges = [];
-    /* 'library' (the launcher) or 'game' (a cartridge running). */
+    /* 'library' (the browser) or 'game' (a cartridge running). */
     this._mode = 'library';
-    this._nes = new Console({ log: (message) => logger.info(message) });
+    /* Sound: the APU's samples go to whichever output the unit has
+     * (audio.js); with none the game is silent and the screen says so. */
+    this._audio = new Audio({ log: (message) => logger.info(message) });
+    this._nes = new Console({ log: (message) => logger.info(message), audio: this._audio });
+    /* What is on the drive, which row is picked and the search filter. */
+    this._library = new Library({ rows: 5 });
     this._pad = new Pad({
       nes: this._nes,
       log: (message) => logger.info(message),
-      onPress: () => this._onPress()
+      onPress: () => this._onPress(),
+      onNavigate: (direction) => this._onNavigate(direction),
+      onKnob: (step) => this._onKnob(step),
+      onLongPress: () => this._onLongPress()
     });
     this._pixmapReady = false;
     this._paletteVersion = 0;
@@ -134,6 +144,7 @@ class ParkToPlay extends OnlineApp {
     if (this._shutdownPromise) return this._shutdownPromise;
     logger.info(`shutting down (${reason})`);
     clearInterval(this._keepalive);
+    this._audio.stop();
     if (this._renderer) this._renderer.close();
     this._shutdownPromise = Promise.resolve().then(() => {
       /* The manager restarts the app next time; the Store's own app exits too. */
@@ -265,7 +276,8 @@ class ParkToPlay extends OnlineApp {
         imageId: PIXMAP_ID,
         title: this._nes.title,
         buttons: this._pad.buttons(),
-        fps: this._fps
+        fps: this._fps,
+        audio: this._audio.label()
       });
     } else {
       screen.draw(ops, {
@@ -273,9 +285,10 @@ class ParkToPlay extends OnlineApp {
         height: theme.SCREEN.height,
         atlas: this._atlas,
         parked: this._parked,
-        cartridges: this._libraryRows(),
+        library: this._library.view(),
         controller: this._controller,
-        fps: this._fps
+        fps: this._fps,
+        audio: this._audio.label()
       });
     }
     this._renderer.frame(ops);
@@ -283,12 +296,17 @@ class ParkToPlay extends OnlineApp {
     this._countFrame();
   }
 
-  /** What the launcher lists: the cartridge's title and size. */
-  _libraryRows() {
-    return this._cartridges.map((cartridge) => ({
-      title: cartridge.title,
-      meta: `${Math.round(cartridge.size / 1024)} KB`
-    }));
+  /** What a row shows under the title: how big it is, and its mapper. */
+  _rows(cartridges) {
+    return cartridges.map((cartridge) => {
+      const size = cartridge.size ? `${Math.round(cartridge.size / 1024)} KB` : 'CARTRIDGE';
+      const mapper = cartridge.mapperName || (cartridge.mapper == null ? '' : `MAPPER ${cartridge.mapper}`);
+      return {
+        title: cartridge.title,
+        file: cartridge.file,
+        meta: mapper ? `${size} · ${mapper}` : size
+      };
+    });
   }
 
   /* ---------------------------------------------------------------- */
@@ -302,25 +320,80 @@ class ParkToPlay extends OnlineApp {
       logger.error(`cartridges: ${error && error.message}`);
       this._cartridges = [];
     }
+    this._library.setItems(this._rows(this._cartridges));
     const titles = this._cartridges.map((cartridge) => cartridge.title).join(', ') || 'none';
     logger.info(`cartridges: ${this._cartridges.length} (${titles})`);
+    logger.info(`library: ${this._library.count} rows, search ${this._library.keyboard ? 'open' : 'closed'}`);
     return this._cartridges;
   }
 
-  /** A press on the controller (or a tap): on the launcher it opens a game. */
-  _onPress() {
-    if (this._mode === 'library' && this._visible) this.play(0);
+  /* ---------------------------------------------------------------- */
+  /* Browsing and search                                               */
+  /* ---------------------------------------------------------------- */
+
+  /** A tilt: the list scrolls, or the keyboard's focus moves. */
+  _onNavigate(direction) {
+    if (!this._visible || this._mode !== 'library') return;
+    const library = this._library;
+    if (library.keyboard) {
+      if (direction === 'UP') library.moveFocus(0, -1);
+      else if (direction === 'DOWN') library.moveFocus(0, 1);
+      else if (direction === 'LEFT') library.moveFocus(-1, 0);
+      else if (direction === 'RIGHT') library.moveFocus(1, 0);
+    } else if (direction === 'UP') library.move(-1);
+    else if (direction === 'DOWN') library.move(1);
+    this._draw();
   }
 
-  /** Starts the cartridge at `index` (the launcher's first row by default). */
-  play(index) {
-    if (!this._cartridges.length) {
+  /** A knob turn: one row, or one key across the keyboard. */
+  _onKnob(step) {
+    if (!this._visible || this._mode !== 'library') return;
+    if (this._library.keyboard) this._library.moveFocus(step, 0);
+    else this._library.move(step);
+    this._draw();
+  }
+
+  /** A long press opens the search keyboard, and closes it again. */
+  _onLongPress() {
+    if (!this._visible || this._mode !== 'library') return;
+    this._library.toggleKeyboard();
+    logger.info(this._library.keyboard ? 'library: search open' : 'library: search closed');
+    this._draw();
+  }
+
+  /** Types into the filter (the keyboard, a test, a future voice/phone search). */
+  search(query) {
+    this._library.setQuery(query);
+    if (this._visible) this._draw();
+    return this;
+  }
+
+  /** A press on the controller (or a tap): a key, or the picked cartridge. */
+  _onPress() {
+    if (!this._visible || this._mode !== 'library') return;
+    if (this._library.keyboard) {
+      this._library.pressKey();
+      this._draw();
+      return;
+    }
+    const cartridge = this._library.current();
+    if (!cartridge) {
+      logger.info('nothing to play: the filter matches no cartridge');
+      return;
+    }
+    this.play(cartridge);
+  }
+
+  /** Starts a cartridge: the row's object, or its index in the scan. */
+  play(target) {
+    const cartridge = target && typeof target === 'object' ? target : this._cartridges[target || 0];
+    if (!cartridge) {
       logger.warn('play: no cartridge to play');
       return false;
     }
-    const cartridge = this._cartridges[index || 0];
-    if (!cartridge) return false;
     try {
+      /* Nothing held on the launcher may leak into the game. */
+      this._pad.releaseAll();
       this._nes.load(roms.read(cartridge.file), cartridge.title);
     } catch (error) {
       logger.error(`cartridge ${cartridge.title}: ${error && error.message}`);
@@ -331,7 +404,9 @@ class ParkToPlay extends OnlineApp {
     this._paletteVersion = 0;
     this._uploaded = null;
     this._tickAt = 0;
-    logger.info(`playing ${cartridge.title} (${cartridge.file})`);
+    /* The APU starts with the first frame; this opens its output. */
+    this._audio.start();
+    logger.info(`playing ${cartridge.title} (${cartridge.file}), sound ${this._audio.label()}`);
     if (this._renderer && this._renderer.connected) {
       this._renderer.fps(GAME_FPS);
       this._renderer.grab(true);
@@ -346,6 +421,7 @@ class ParkToPlay extends OnlineApp {
     this._mode = 'library';
     this._pad.releaseAll();
     this._nes.releaseAll();
+    this._audio.stop();
     this._tickAt = 0;
     if (this._renderer && this._renderer.connected) {
       this._renderer.fps(FPS);
@@ -448,6 +524,15 @@ class ParkToPlay extends OnlineApp {
     return this._pad.buttons();
   }
 
+  /** The library model and the audio sink, for the kit shell and the tests. */
+  get library() {
+    return this._library;
+  }
+
+  get audio() {
+    return this._audio;
+  }
+
   /** Ends the game and goes back to the launcher. */
   stop() {
     this._leaveGame(false);
@@ -468,6 +553,7 @@ class ParkToPlay extends OnlineApp {
 
   setCartridges(list) {
     this._cartridges = Array.isArray(list) ? list : [];
+    this._library.setItems(this._rows(this._cartridges));
     if (this._visible) this._draw();
     return this;
   }

@@ -367,6 +367,16 @@ function buildRom(ntAddr) {
   a.i("LDA_imm", 0x00).i("STA_abs", VAR.scrollLo);
   a.i("LDA_imm", 0x00).i("STA_abs", VAR.scrollHi);
 
+  // --- APU: pulse 1 is the engine. $4015 enables the channel, $4000 sets
+  // 50% duty at a constant volume (halt set), $4001 turns the sweep off, and
+  // $4002/$4003 set the period. The NMI slides $4002 with the road, so the
+  // drone rises and falls as the car drives: the demo has something to hear.
+  a.i("LDA_imm", 0x01).i("STA_abs", 0x4015);
+  a.i("LDA_imm", 0xbf).i("STA_abs", 0x4000);
+  a.i("LDA_imm", 0x08).i("STA_abs", 0x4001);
+  a.i("LDA_imm", 0x00).i("STA_abs", 0x4002);
+  a.i("LDA_imm", 0x02).i("STA_abs", 0x4003);
+
   // hide OAM y for unused sprites
   a.i("LDX_imm", 0x00).i("LDA_imm", 0xf8);
   a.label("hideoam");
@@ -442,6 +452,9 @@ function buildRom(ntAddr) {
   a.i("LDA_abs", VAR.scrollLo).i("SEC").i("SBC_imm", 0xe0).i("STA_abs", VAR.scrollLo);
   a.i("LDA_abs", VAR.scrollHi).i("SBC_imm", 0x01).i("STA_abs", VAR.scrollHi);
   a.label("scroll_ok");
+
+  // engine note: the low byte of the pulse period follows the road
+  a.i("LDA_abs", VAR.scrollLo).i("STA_abs", 0x4002);
 
   // derive scroll y + nametable select
   a.i("LDA_abs", VAR.scrollHi).i("BEQ", "val_lt256");

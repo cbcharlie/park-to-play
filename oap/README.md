@@ -20,8 +20,11 @@ src/font.js                  5x7 glyph atlas (the protocol ships none)
 src/theme.js                 palette and 1440x540 metrics
 src/nes.js                   the jsnes console: cartridge, frame, buttons
 src/jsnes.js                 jsnes 2.1.0 itself, bundled for Node 8 (generated)
-src/pad.js                   X_CCU / touch input to NES buttons
+src/pad.js                   X_CCU / touch input to NES buttons, and the
+                             library's scroll/search intents
 src/roms.js                  finds and checks `.nes` files on the unit
+src/library.js               the rows, the filter and the search keyboard
+src/audio.js                 the APU's samples as PCM for the audio output
 src/sdk.js                   oap-sdk (or the desktop stand-in)
 src/online_app_fallback.js   the stand-in used when oap-sdk is absent
 tree/                        what the Store stages under /var/opt/<id>/
@@ -44,7 +47,7 @@ tools/preview.mjs            offline rasteriser for the screenshots above
 1. In MGU Store: **Settings → Add source**, enter `cbcharlie/park-to-play` and
    pick **Releases** — the Store reads the repository's `catalog` release,
    which lists **Park To Play** as a source package — or the default branch
-   (`branch`) or a tag (`v0.3.1`), which is the Store's **repo-tree** layout:
+   (`branch`) or a tag (`v0.4.0`), which is the Store's **repo-tree** layout:
    it reads [`mgu-repo.json`](../mgu-repo.json) at the repository root. The
    browser download on the version release is not an installable OAP package:
    the unit's package verifier requires `oapAppSettings`, and there is no
@@ -195,9 +198,63 @@ Found by checking the code against `docs/PUBLISHING.md` and
 - **Node 8.** The car parses these modules with Node 8.16; `npm run oap:build`
   now parses every module with `--target=node8` and fails on anything newer.
 
+## Browsing and search
+
+The launcher is a list the controller drives; nothing on it needs a keyboard.
+
+- **The pick.** Tilt down or up (or turn the knob) to move it; the list keeps
+the pick in view as it scrolls. A press opens the picked cartridge.
+- **Search.** A long press of the controller opens an on-screen keyboard over
+the list: tilt or the knob moves across seven columns, a press types the
+focused key, `DEL` deletes the last letter, `CLEAR` empties the filter and
+`DONE` returns to the list keeping it. A long press closes the keyboard too.
+- **The filter.** Case-insensitive, and every word has to appear in the
+cartridge's title or its path, so `super bros` and `usb0` both work. The rows,
+the count (`2 OF 11`) and the selected cartridge's size, mapper and file are
+drawn from the same model (`src/library.js`), so the picture cannot disagree
+with what a press will do.
+- **What is not there.** No sort or filter menus, no favourites, no per-app
+storage: the list is the drive, in title order. A cartridge that cannot be
+read reports and leaves the list up instead of dropping into a black screen.
+
+`src/app.js` receives the controller through `src/pad.js`'s `onNavigate`,
+`onKnob`, `onPress` and `onLongPress`; a game keeps the old mapping (tilt is
+the d-pad, a press is A, tilt + press is B, a long press is START).
+
+## Sound
+
+The NES APU runs in `src/jsnes.js` and hands over one stereo sample at a time.
+`src/audio.js` turns them into raw 44.1 kHz S16LE PCM and writes them to the
+first output that exists:
+
+| `PARKTOPLAY_AUDIO` | Output |
+| --- | --- |
+| unset, or `auto` | `aplay`, then `gst-launch-1.0`, then `paplay`, whichever is on `PATH` |
+| a command, e.g. `aplay -q -t raw -f S16_LE -r 44100 -c 2` | that command, with the PCM on its stdin |
+| `pcm:/path/to/fifo` | a file or FIFO opened for writing — what a native bridge (a mixer, SmartXbar, a small C reader) would consume |
+| `off` | nothing: the game is silent on purpose |
+
+Nothing about this is verified on a car: this project has no head unit, and
+which player (if any) the unit ships is exactly what the unit tarball from
+`tools/grab-unit-files.sh` would answer. What *is* verified is the whole path
+up to the operating system — `tools/smoke-oap-audio.mjs` writes a sine and the
+demo cartridge's APU through the sink and checks the bytes, and
+`tools/smoke-oap-nes.mjs` plays a cartridge in the app and checks that the
+stream arrives and stops with the game.
+
+Two honest limits:
+
+- **The clock is the renderer's.** Samples are produced as the emulator runs,
+  and the emulator runs on `mgu-render` ticks. A daemon that ticks late makes
+the sound late with it; the sink drops samples rather than queueing more than
+  two seconds of them.
+- **The volume is the app's.** It is fixed in `audio.js` (0.7 of the APU
+  output) and the car's own volume control still applies to whatever
+  channel the player lands on.
+
 ## Playing a cartridge on the car
 
-A press on the launcher opens the first cartridge, and the console runs it:
+A press on the launcher opens the picked cartridge, and the console runs it:
 
 - **Which cartridge.** `PARKTOPLAY_ROMS` if set, else the `roms/` folder the
   Store staged beside the app (`tree/roms/`, so the demo is there on a fresh
@@ -222,11 +279,9 @@ A press on the launcher opens the first cartridge, and the console runs it:
   the core sees a press and a release, and everything is released after 2 s
   without a controller message, so a dropped connection cannot leave a
   direction held down.
-- **Audio is not wired.** `src/nes.js` lets the APU's samples fall on the
-  floor: the `mgu-render` protocol in `native/mgu-render/PROTOCOL.md` carries
-  a picture, not a stream, and the Store's mixer has no published sink. The
-  game is silent on the car until that exists; the browser build still
-  plays sound.
+- **Audio.** The APU's samples go to `src/audio.js` and out through the
+  unit's own player or a PCM FIFO ("Sound" above). `mgu-render` carries a
+  picture, not a stream, so the sound is not part of that protocol.
 - **Cartridges that wait for START.** Some boot screens sit until START is
   pressed: a long press of the controller, or a turn of the knob, does it.
 
@@ -244,12 +299,14 @@ A press on the launcher opens the first cartridge, and the console runs it:
   That is the best evidence available without a head unit, not proof: a state
   the HMI refuses, or a resource the SDK fails to load, still ends in a tile
   that opens nothing.
-- **The launcher is not interactive.** The controller plays a cartridge, but
-  it does not browse: the rows are drawn, not selectable, and Continue jumps to
-  the first cartridge rather than the last one played (there is no per-app
-  storage to remember it in yet). The browser build has the full library.
-- **Audio is missing.** The APU runs and its samples are dropped; see "Playing
-  a cartridge on the car".
+- **Sound has never been heard on a car.** The PCM path is tested up to the
+  operating system (a player's stdin, or a PCM file standing in for a FIFO),
+  not on a head unit's audio hardware. Which player the unit has, and whether
+  an app's child process may open it, is unknown here; without one the game is
+  silent and the screen says `NO SOUND`.
+- **The library is the drive.** There is no per-app storage yet, so the pick
+  and the search are not remembered across starts, and the list has no sort or
+  filter menus. A cartridge that cannot be read is reported and skipped.
 - **The frame rate is the daemon's.** The app asks for 60 fps while a game runs
   and steps jsnes once per tick (catching up to three frames if a tick is
   late), but an mgu-render that ticks at 30 or drops frames slows the game
