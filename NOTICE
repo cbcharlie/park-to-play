@@ -25,6 +25,12 @@ Licensed under the MIT License
 https://react.dev
 User interface runtime.
 
+scheduler 0.28.0
+Copyright (c) Meta Platforms, Inc. and affiliates
+Licensed under the MIT License
+https://www.npmjs.com/package/scheduler
+React DOM's task scheduler, bundled into the browser build.
+
 idrive7-apps (app kit and HMI page generator)
 Copyright (c) 2026 cauliflowermossgrape
 Copyright (c) 2026 小白151 (GitHub: JackieZ123430), Chinese translation
@@ -44,6 +50,10 @@ Build-time tools (not included in the distributed browser bundle):
 
 The full licence text of each component is reproduced in the licenses/
 directory and is also available in the corresponding node_modules package.
+Both distributed packages carry this NOTICE, the Apache-2.0 LICENSE and the
+licenses/ directory beside the app: the browser archive from tools/pack.mjs,
+and the head-unit tree in oap/tree/ (staged by the Store on the unit), which
+is why oap/src/jsnes.js can point at licenses/jsnes-LICENSE.txt.
 
 The bundled demo cartridge (public/roms/parked-proto.nes, and the copy the
 head-unit app ships in oap/tree/roms/), its generator

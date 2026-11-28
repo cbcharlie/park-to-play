@@ -27,6 +27,9 @@ jobs:
       - name: Package for the MGU Store
         run: npm run package
 
+      - name: Build the head-unit package
+        run: npm run oap:build
+
       - name: Upload the package
         uses: actions/upload-artifact@v4
         with:

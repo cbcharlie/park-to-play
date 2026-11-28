@@ -1,7 +1,7 @@
 {
   "name": "park-to-play",
   "private": true,
-  "version": "0.4.0",
+  "version": "0.4.1",
   "type": "module",
   "engines": {
     "node": ">=22.18.0"
@@ -15,6 +15,7 @@
     "package": "npm run build && node tools/pack.mjs",
     "oap:build": "node oap/tools/build.mjs",
     "oap:kit": "node oap/tools/kit.mjs",
+    "licences:sync": "node oap/tools/licences.mjs",
     "oap:vendor": "node oap/tools/vendor.mjs",
     "oap:test": "node tools/smoke-oap.mjs",
     "oap:preview": "node oap/tools/preview.mjs",

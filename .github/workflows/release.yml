@@ -1,6 +1,6 @@
 name: Release
 
-# Pushing a tag (v0.4.0) builds both packages on GitHub's runner and publishes
+# Pushing a tag (v0.4.1) builds both packages on GitHub's runner and publishes
 # them, so the assets always come from the tagged commit and nothing is
 # uploaded by hand:
 #

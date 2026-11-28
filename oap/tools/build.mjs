@@ -26,6 +26,7 @@ import path from "node:path";
 import { builtinModules } from "node:module";
 import { fileURLToPath } from "node:url";
 import { tgz } from "../../tools/tgz.mjs";
+import { verify as verifyLicences } from "./licences.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const oap = path.resolve(here, "..");
@@ -48,6 +49,10 @@ const manifest = readJson(path.join(oap, "mgu-app.json"));
 const treePkg = readJson(path.join(oap, "tree", "package.json"));
 const application = readJson(path.join(oap, "tree", "rhmiData", "application.json"));
 const treeDir = path.join(oap, "tree");
+
+/* The tree is what the Store stages on the unit, and it carries Apache-2.0
+ * code (src/jsnes.js), so its licence and NOTICE have to be there too. */
+for (const problem of verifyLicences(treeDir, root)) note(problem);
 
 if (manifest && treePkg && application) {
   const id = manifest.id;
@@ -129,6 +134,15 @@ if (manifest && treePkg && application) {
   }
   if (!Array.isArray(treePkg.mguHmi) || treePkg.mguHmi.indexOf("ID7") < 0) {
     note("tree/package.json does not declare mguHmi ID7");
+  }
+  /* The unit stages the tree by this list, so a licence outside it would not
+   * reach the unit even though the package contains it. */
+  if (Array.isArray(treePkg.files)) {
+    for (const name of ["LICENSE", "NOTICE", "licenses"]) {
+      if (treePkg.files.indexOf(name) < 0) {
+        note(`tree/package.json files does not list ${name}: the app would be staged without it`);
+      }
+    }
   }
 
   const settings = treePkg.oapAppSettings || {};

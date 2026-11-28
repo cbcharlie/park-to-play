@@ -29,6 +29,7 @@ src/sdk.js                   oap-sdk (or the desktop stand-in)
 src/online_app_fallback.js   the stand-in used when oap-sdk is absent
 tree/                        what the Store stages under /var/opt/<id>/
   package.json               name, version, main, mguHmi, window settings
+  LICENSE, NOTICE, licenses/  the licence texts the app carries on the unit
   roms/parked-proto.nes      the demo cartridge, there for a first play
   rhmiData/application.json  app + entry point uuids, ID7 UI description
   rhmiData/uiDescriptions/ID7/  the ID7 page (state MAIN) and UI description,
@@ -37,6 +38,7 @@ kit/app.json                 the same app as the idrive7-apps kit reads it
 kit/main.js                  the emulator's entry point: boots src/app.js
                              and shows its screen
 tools/build.mjs              manifest checks, then the source package
+tools/licences.mjs           copies LICENSE, NOTICE and licenses/ into tree/
 tools/kit.mjs                stages kit/ + src/ as apps/<id>/ in a kit checkout
 tools/vendor.mjs             rebuilds src/jsnes.js from jsnes 2.1.0
 tools/preview.mjs            offline rasteriser for the screenshots above
@@ -47,7 +49,7 @@ tools/preview.mjs            offline rasteriser for the screenshots above
 1. In MGU Store: **Settings → Add source**, enter `cbcharlie/park-to-play` and
    pick **Releases** — the Store reads the repository's `catalog` release,
    which lists **Park To Play** as a source package — or the default branch
-   (`branch`) or a tag (`v0.4.0`), which is the Store's **repo-tree** layout:
+   (`branch`) or a tag (`v0.4.1`), which is the Store's **repo-tree** layout:
    it reads [`mgu-repo.json`](../mgu-repo.json) at the repository root. The
    browser download on the version release is not an installable OAP package:
    the unit's package verifier requires `oapAppSettings`, and there is no
@@ -80,6 +82,11 @@ local file, a listed SDK name or a Node builtin — and then writes
 `dist/store/parktoplay_console@<version>.tgz` (the source package, its
 `mgu-app.json` at the archive root) and `dist/store/catalog.json`, which points
 the Store's Releases layout at that package and has the unit build it.
+
+The tree also carries `LICENSE`, `NOTICE` and `licenses/`: the app links
+Apache-2.0 code (`src/jsnes.js`), and only `tree/` is staged on the unit, so
+the licence has to be inside it. `npm run licences:sync` refreshes those copies
+from the repository root, and the build fails if they are missing or stale.
 
 ## How it draws
 

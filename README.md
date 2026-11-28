@@ -69,7 +69,7 @@ This is still a hosted web application. Running it on a production iDrive 7 head
 - **`mgu-store.json`** — the optional release asset that gives the app its title, description and icon.
 - **`parktoplay_console_web.png`** — that icon, under the Store's 128 KiB limit.
 
-The car install is a different artifact. `npm run oap:build` writes `dist/store/parktoplay_console@<version>.tgz` — the source package, with `mgu-app.json` at its root — and `dist/store/catalog.json`, the Store catalog that points at it. Pushing a `v*` tag publishes both through [`.github/workflows/release.yml`](.github/workflows/release.yml): a `catalog` release with `catalog.json` and the source package, and the version release with the browser download. Nothing is uploaded by hand and every asset comes from the tagged commit.
+The car install is a different artifact. `npm run oap:build` writes `dist/store/parktoplay_console@<version>.tgz` — the source package, with `mgu-app.json` at its root and the licence texts in the staged tree — and `dist/store/catalog.json`, the Store catalog that points at it. Pushing a `v*` tag publishes both through [`.github/workflows/release.yml`](.github/workflows/release.yml): a `catalog` release with `catalog.json` and the source package, and the version release with the browser download. Nothing is uploaded by hand and every asset comes from the tagged commit.
 
 To install on the car, add this repository as a source and pick **Releases** (the Store reads the `catalog` release and lists `parktoplay_console`), or the tag/branch (**Tags** or **main**) for the Store's repo-tree layout. The head unit builds the app from source against its own donor `oap-sdk`; nothing BMW ships is in this repository.
 
@@ -241,15 +241,18 @@ This project builds on the following open-source work. All of it is used unmodif
 | --- | --- | --- | --- | --- |
 | [jsnes](https://github.com/bfirsh/jsnes) | 2.1.0 | **Apache-2.0** | Ben Firshman and contributors | NES core: 6502 CPU, PPU, APU, mappers, save states |
 | [React](https://react.dev) / [React DOM](https://react.dev) | 19.3.1 | **MIT** | Meta Platforms, Inc. and affiliates | User interface |
+| [scheduler](https://www.npmjs.com/package/scheduler) | 0.28.0 | **MIT** | Meta Platforms, Inc. and affiliates | React DOM's task scheduler, bundled in the browser build |
 | [fflate](https://github.com/101arrowz/fflate) | 0.8.3 | **MIT** | Arjun Barrett | ZIP archive inflation |
 | [Vite](https://vite.dev) | 7.3.8 | **MIT** | VoidZero Inc. and Vite contributors | Dev server and production bundling |
 | [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react) | 5.2.0 | **MIT** | Vite contributors | React fast refresh / JSX transform |
 | [TypeScript](https://www.typescriptlang.org) | 5.9.3 | **Apache-2.0** | Microsoft Corporation | Type checking |
 | [@types/react](https://github.com/DefinitelyTyped/DefinitelyTyped), [@types/react-dom](https://github.com/DefinitelyTyped/DefinitelyTyped) | 19.3.x | **MIT** | DefinitelyTyped contributors | Type definitions |
 
-Build-time transitive dependencies (for example `scheduler`, `esbuild`, `rollup`, `postcss`) are pinned in `package-lock.json`; their licence texts are included in their respective package directories.
+Build-time transitive dependencies (for example `esbuild`, `rollup`, `postcss`) are pinned in `package-lock.json`; their licence texts are included in their respective package directories.
 
 The Apache-2.0 components are used under the terms of the Apache License, Version 2.0; their licence texts and copyright notices are retained in `node_modules/jsnes/LICENSE` and `node_modules/typescript/LICENSE.txt`. No separate `NOTICE` file was distributed with those packages at install time. MIT components are used under the MIT Licence, with their copyright notices retained in the respective package directories.
+
+Both distributed packages carry `LICENSE`, `NOTICE` and `licenses/` beside the app: `tools/pack.mjs` adds them to the browser archive, and `oap/tree/` holds the copies the Store stages on the unit (refreshed with `npm run licences:sync`; `npm run oap:build` fails if they are stale).
 
 **Everything else is original to this project**: the UI, layout and CSS artwork, the icon set, the demo cartridge and its assembler, the folder/archive import pipeline, the emulator host (framing, canvas output, audio sink, save-slot storage), the head unit's library, search keyboard and PCM output, and the interlock logic.
 
