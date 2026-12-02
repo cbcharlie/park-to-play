@@ -76,6 +76,8 @@ class ParkToPlay extends OnlineApp {
     this._uploaded = null;
     this._tickAt = 0;
     this._shutdownPromise = null;
+    /* The tile's entry point uuid, once the manager has handed it over. */
+    this._entryUuid = null;
 
     this.on('initialized', () => {
       this._onInitialized().catch((error) => {
@@ -83,7 +85,9 @@ class ParkToPlay extends OnlineApp {
       });
     });
     this.on('shutdown', (reason) => this._onShutdown(reason));
-    this.on('entryPointExecute', () => this._show(true));
+    /* OnlineApp is an EventEmitter: an 'error' with no listener throws. */
+    this.on('error', (error) => logger.warn(`app error: ${error && error.message}`));
+    this.on('entryPointExecute', (uuid) => this._onEntryPointExecute(uuid));
     this.on('changeVisibility', (data) => {
       if (data && data.visible === false) this._show(false);
     });
@@ -96,7 +100,7 @@ class ParkToPlay extends OnlineApp {
   _onInitialized() {
     const pkg = this._packageJson || this.packageJson;
     const version = (pkg && pkg.version) || '0.1.0';
-    logger.info(`parktoplay_console v${version} starting`);
+    logger.info(`parktoplay_console v${version} starting (${this._startReason()})`);
     this._scanCartridges();
 
     /* Connect first: a tap can arrive while the tile is being registered. */
@@ -104,7 +108,26 @@ class ParkToPlay extends OnlineApp {
     return Promise.resolve()
       .then(() => this._registerEntryPoint())
       .catch((error) => logger.warn(`entry point: ${error && error.message}`))
-      .then(() => this.initialized());
+      /* MainApp stops an app that never reports itself active right after the
+       * start, and a stopped app has no tile: nothing happens on a tap. */
+      .then(() => this._registerActive())
+      .then(() => this.initialized())
+      /* A tap that starts the app is not an 'entryPointExecute' event: the
+       * manager records it instead, and opening it here is what gets the
+       * screen up on the first tap. Without it the app runs, hidden. */
+      .then(() => this._openLastEntry())
+      .catch((error) => logger.error(`startup failed: ${error && error.message}`));
+  }
+
+  /** How the manager started this process: ENTRY_POINT is the tile's tap. */
+  _startReason() {
+    let data = null;
+    try {
+      data = typeof this.getVisibilityData === 'function' ? this.getVisibilityData() : null;
+    } catch (error) {
+      data = null;
+    }
+    return (data && data.reason) || this.startReason || 'unknown';
   }
 
   /** The app manager inserts the tile from application.json and hands it over
@@ -125,7 +148,8 @@ class ParkToPlay extends OnlineApp {
       logger.warn('the entry point handed over has no uuid; not mapping a state');
       return Promise.resolve();
     }
-    return Promise.resolve(entry.init())
+    this._entryUuid = uuid;
+    return Promise.resolve(typeof entry.init === 'function' ? entry.init() : undefined)
       .then(() => this.rhmiApplication.mapEntryState(uuid, ROOT_STATE))
       .then(() => entry.setAvailability && entry.setAvailability('ENABLED'))
       .then(() => logger.info(`entry point ${APP_ID} ENABLED (opens ${ROOT_STATE})`));
@@ -151,6 +175,57 @@ class ParkToPlay extends OnlineApp {
       if (typeof process.exit === 'function') process.exit(0);
     });
     return this._shutdownPromise;
+  }
+
+  /**
+   * The AppStatus report MainApp wants from a started app. Without it the
+   * manager stops the app right after the start (idrive7-apps, `mgu.js`),
+   * and a tap on its tile then does nothing at all.
+   */
+  _registerActive() {
+    if (typeof this.registerActive !== 'function') return Promise.resolve();
+    return Promise.resolve()
+      .then(() => this.registerActive())
+      .catch((error) => logger.warn(`registerActive: ${error && error.message}`));
+  }
+
+  /** A tap on the tile: open the page it maps to, and show it. */
+  _onEntryPointExecute(uuid) {
+    if (this._shutdownPromise) return Promise.resolve();
+    this._show(true);
+    const entry = uuid || this._entryUuid;
+    if (!entry || !this.rhmiApplication || typeof this.rhmiApplication.openEntryState !== 'function') {
+      return Promise.resolve();
+    }
+    return this._openEntryState(entry, 1);
+  }
+
+  /**
+   * `openEntryState` for the tile. A tap that just started the app can arrive
+   * before the HMI knows the state, so it is retried for ~5 s (the kit's apps
+   * retry 6 x 0.8 s for the same reason).
+   */
+  _openEntryState(uuid, attempt) {
+    return Promise.resolve(this.rhmiApplication.openEntryState(uuid)).catch((error) => {
+      if (attempt >= 6) {
+        logger.warn(`openEntryState ${uuid}: ${error && error.message}`);
+        return undefined;
+      }
+      return new Promise((resolve) => setTimeout(resolve, 800)).then(() =>
+        this._openEntryState(uuid, attempt + 1)
+      );
+    });
+  }
+
+  /** The tap the manager started this process with, if there was one. */
+  _openLastEntry() {
+    const last =
+      typeof this.getLastExecutedEntryPointUuid === 'function'
+        ? this.getLastExecutedEntryPointUuid()
+        : null;
+    if (!last) return Promise.resolve();
+    logger.info(`this start ran the entry point ${last}`);
+    return this._onEntryPointExecute(last);
   }
 
   /* ---------------------------------------------------------------- */
@@ -237,7 +312,10 @@ class ParkToPlay extends OnlineApp {
     if (!this._visible && this._mode === 'game') this._leaveGame(true);
     if (!this._renderer || !this._renderer.connected) return;
     this._renderer.show(this._visible);
-    if (this._visible) this._draw();
+    if (this._visible) {
+      this._registerActive();
+      this._draw();
+    }
   }
 
   /** The HMI hid the app (a tap outside, the app picker): stop and go back. */

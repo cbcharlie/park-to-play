@@ -29,6 +29,9 @@ src/sdk.js                   oap-sdk (or the desktop stand-in)
 src/online_app_fallback.js   the stand-in used when oap-sdk is absent
 tree/                        what the Store stages under /var/opt/<id>/
   package.json               name, version, main, mguHmi, window settings
+  config/base.json           rhmiLoadingEnabled and entryPointLoadingEnabled:
+                             a newer donor oap-sdk builds the screens and the
+                             entry point only when both are on
   LICENSE, NOTICE, licenses/  the licence texts the app carries on the unit
   roms/parked-proto.nes      the demo cartridge, there for a first play
   rhmiData/application.json  app + entry point uuids, ID7 UI description
@@ -49,7 +52,7 @@ tools/preview.mjs            offline rasteriser for the screenshots above
 1. In MGU Store: **Settings → Add source**, enter `cbcharlie/park-to-play` and
    pick **Releases** — the Store reads the repository's `catalog` release,
    which lists **Park To Play** as a source package — or the default branch
-   (`branch`) or a tag (`v0.4.1`), which is the Store's **repo-tree** layout:
+   (`branch`) or a tag (`v0.4.2`), which is the Store's **repo-tree** layout:
    it reads [`mgu-repo.json`](../mgu-repo.json) at the repository root. The
    browser download on the version release is not an installable OAP package:
    the unit's package verifier requires `oapAppSettings`, and there is no
@@ -195,6 +198,16 @@ Found by checking the code against `docs/PUBLISHING.md` and
 - **No strings or icon for the tile.** `variantGroups/Common/texts/en_GB.json`
   now carries `SID_PARKTOPLAY_TITLE` and the images folder the entry point's
   icon, so the tile has a label and a picture.
+- **The tile opened nothing.** Three things the SDK's own app does and this
+  one did not, together enough to make a tap do nothing at all with no error:
+  the app never reported itself active (`registerActive()`), so MainApp could
+  stop it right after the start; it only showed a screen on a later
+  `entryPointExecute`, never opening the entry point that *started* it
+  (`getLastExecutedEntryPointUuid()` → `openEntryState()`, now retried for
+  5 s); and the tree carried no `config/base.json`, which a newer donor
+  `oap-sdk` (27.x) needs (`rhmiLoadingEnabled`, `entryPointLoadingEnabled`) to
+  build the screens and the entry point at all. `npm run oap:build` now
+  checks that file too.
 - **Entry point mapped to state `0`.** `mapEntryState` takes the tile's uuid and
   a state name; it now uses the uuid from `application.json` and the state
   `MAIN`, and `npm run oap:build` checks the page defines it.

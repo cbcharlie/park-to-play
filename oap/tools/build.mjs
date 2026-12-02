@@ -138,9 +138,22 @@ if (manifest && treePkg && application) {
   /* The unit stages the tree by this list, so a licence outside it would not
    * reach the unit even though the package contains it. */
   if (Array.isArray(treePkg.files)) {
-    for (const name of ["LICENSE", "NOTICE", "licenses"]) {
+    for (const name of ["LICENSE", "NOTICE", "licenses", "config"]) {
       if (treePkg.files.indexOf(name) < 0) {
         note(`tree/package.json files does not list ${name}: the app would be staged without it`);
+      }
+    }
+  }
+  /* A newer donor SDK (27.x) builds the app's screens and entry point only
+   * when the tree turns both on, and the app then installs and opens
+   * nothing at all (idrive7-apps, kit/tools/build.py). */
+  const baseConfig = readJson(path.join(treeDir, "config", "base.json"));
+  if (!baseConfig) {
+    note("tree/config/base.json is missing: a newer donor oap-sdk would build no screens or entry point");
+  } else {
+    for (const flag of ["rhmiLoadingEnabled", "entryPointLoadingEnabled"]) {
+      if (baseConfig[flag] !== true) {
+        note(`tree/config/base.json does not set ${flag}: the app would have no screens or no entry point`);
       }
     }
   }
